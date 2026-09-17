@@ -1,0 +1,24 @@
+{
+  "name": "rigTrace",
+  "url": "https://github.com/rigkid/rigTrace.git",
+  "ref": "main",
+  "version": "0.1.0",
+  "author": "Rigkid",
+  "license": "MIT Rigkid Contributors",
+  "description": "Raster-to-path tracing library - flood-select colour then outline. Classify square / rect / circle last. CODE ONLY. No Potrace.",
+  "dependencies": [
+    {
+      "name": "rigPlotComponent",
+      "url": "https://github.com/rigkid/rigPlotComponent.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigImage",
+      "url": "https://github.com/rigkid/rigImage.git",
+      "ref": "main"
+    }
+  ],
+  "include_paths": [
+    "src"
+  ]
+}
