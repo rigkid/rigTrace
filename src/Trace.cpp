@@ -3,6 +3,7 @@
 #include "core/util/Progress.h"
 #include "PathFitOps.h"
 #include "PathFlatten.h"
+#include "Potrace.h"
 
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -26,7 +27,17 @@ bool pointInRoundRect(const glm::vec2& q, const glm::vec2& mn, const glm::vec2& 
 float estimateCornerRadius(const std::vector<glm::vec2>& pts, const glm::vec2& mn,
 						   const glm::vec2& mx, const std::vector<glm::vec2>* skipCorners);
 void retargetCutsWithPrimitive(TraceStack& stack, int plate, int shape, float contactMm);
-void completeOccupiedHoles(TraceStack& stack);
+void completeOccupiedHoles(TraceStack& stack, bool promoteCircular);
+glm::vec2 contourCentroid(const std::vector<glm::vec2>& pts);
+std::vector<ecs::CPath> splitSubpaths(const ecs::CPath& path);
+void appendPath(ecs::CPath& dst, const ecs::CPath& src);
+struct Work;
+void outlinePlatePotrace(const std::vector<uint8_t>& fg, const TraceSettings& s, const Work& work,
+						 TracePlate& plate);
+bool potraceFgToShape(const std::vector<uint8_t>& fg, const TraceSettings& s, const Work& work,
+					  TraceShape& shape);
+bool potraceExistingShape(TraceShape& shape);
+bool pointInPoly(const glm::vec2& p, const std::vector<glm::vec2>& poly);
 bool applyCircularStrokeMm(TraceShape& shape, const std::vector<glm::vec2>& outer,
 						   const std::vector<glm::vec2>& hole);
 float loopRoundness(const std::vector<glm::vec2>& pts);
@@ -1147,6 +1158,52 @@ void dilate(std::vector<uint8_t>& fg, int w, int h, int times) {
 	}
 }
 
+void erode(std::vector<uint8_t>& fg, int w, int h, int times) {
+	for (int t = 0; t < times; ++t) {
+		std::vector<uint8_t> src = fg;
+		for (int y = 0; y < h; ++y) {
+			for (int x = 0; x < w; ++x) {
+				if (src[static_cast<size_t>(y * w + x)] == 0) {
+					continue;
+				}
+				bool keep = true;
+				for (int dy = -1; dy <= 1 && keep; ++dy) {
+					for (int dx = -1; dx <= 1 && keep; ++dx) {
+						const int nx = x + dx;
+						const int ny = y + dy;
+						if (nx < 0 || ny < 0 || nx >= w || ny >= h ||
+							src[static_cast<size_t>(ny * w + nx)] == 0) {
+							keep = false;
+						}
+					}
+				}
+				if (!keep) {
+					fg[static_cast<size_t>(y * w + x)] = 0;
+				}
+			}
+		}
+	}
+}
+
+bool inkParked(const TraceSettings& s, const glm::vec4& c) {
+	if (s.skipInkCount <= 0) {
+		return false;
+	}
+	const float tol = floodLabTol(s.satFloor);
+	const float tol2 = tol * tol;
+	const int n = std::min(8, s.skipInkCount);
+	for (int i = 0; i < n; ++i) {
+		if (labCloseCol(c, s.skipInk[i], tol2)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void fitMask(std::vector<uint8_t>& fg, int w, int h, int fitPx) {
+	fitSelectionMask(fg, w, h, fitPx);
+}
+
 bool labelEnclosed(const std::vector<uint8_t>& labels, int w, int h, int inner, int outer) {
 	int minx = w, miny = h, maxx = -1, maxy = -1;
 	int ominx = w, ominy = h, omaxx = -1, omaxy = -1;
@@ -1209,33 +1266,6 @@ bool labelEnclosed(const std::vector<uint8_t>& labels, int w, int h, int inner, 
 	return border > 8 && touchOuter > 3 * touchOther;
 }
 
-void erode(std::vector<uint8_t>& fg, int w, int h, int times) {
-	for (int t = 0; t < times; ++t) {
-		std::vector<uint8_t> src = fg;
-		for (int y = 0; y < h; ++y) {
-			for (int x = 0; x < w; ++x) {
-				if (src[static_cast<size_t>(y * w + x)] == 0) {
-					continue;
-				}
-				bool keep = true;
-				for (int dy = -1; dy <= 1 && keep; ++dy) {
-					for (int dx = -1; dx <= 1 && keep; ++dx) {
-						const int nx = x + dx;
-						const int ny = y + dy;
-						if (nx < 0 || ny < 0 || nx >= w || ny >= h ||
-							src[static_cast<size_t>(ny * w + nx)] == 0) {
-							keep = false;
-						}
-					}
-				}
-				if (!keep) {
-					fg[static_cast<size_t>(y * w + x)] = 0;
-				}
-			}
-		}
-	}
-}
-
 bool tryStroke(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>& outer, int w, int h,
 			   const TraceSettings& s, const Work& work, TraceShape& shape,
 			   const std::vector<glm::vec2>* hole = nullptr) {
@@ -1267,6 +1297,10 @@ bool tryStroke(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>& out
 			  [](const auto& a, const auto& b) { return perimeter(a) > perimeter(b); });
 	auto center = loops.front();
 	if (center.size() < 2) {
+		return false;
+	}
+	// A bitten square erodes to a short blob. A U / ribbon keeps a long spine.
+	if (!hole && !s.preferStroke && perimeter(center) < 5.f * width) {
 		return false;
 	}
 	finishStrokeCenterline(shape, std::move(center), work, s, width);
@@ -1319,10 +1353,11 @@ bool classifyRect(const std::vector<glm::vec2>& loop, const TraceSettings& s, co
 		return false;
 	}
 	const float fill = shoelace(loop) / box;
-	if (fill < s.squareFill && !(allowCapsule && fill >= 0.90f)) {
+	const float aspect = std::min(w, h) / std::max(w, h);
+	const bool nibbleSquare = aspect >= 0.70f && fill >= 0.68f;
+	if (fill < s.squareFill && !nibbleSquare && !(allowCapsule && fill >= 0.90f)) {
 		return false;
 	}
-	const float aspect = std::min(w, h) / std::max(w, h);
 	const float cx = 0.5f * (mn.x + mx.x);
 	const float cy = 0.5f * (mn.y + mx.y);
 	float useAng = ang;
@@ -1344,7 +1379,7 @@ bool classifyRect(const std::vector<glm::vec2>& loop, const TraceSettings& s, co
 		shape.path = stadiumPath(pix, along, rad, axis, work);
 		return true;
 	}
-	if (fill < s.squareFill) {
+	if (fill < s.squareFill && !nibbleSquare) {
 		return false;
 	}
 	float rw = w;
@@ -2288,10 +2323,22 @@ void classifyIsland(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>
 	if (useHoles.empty() && classifyLine(outer, s, work, shape)) {
 		return;
 	}
-	if (useHoles.empty() && tryStroke(fg, outer, work.w, work.h, s, work, shape, nullptr)) {
+	const bool strokeFirst = s.preferStroke;
+	if (useHoles.empty() && strokeFirst &&
+		tryStroke(fg, outer, work.w, work.h, s, work, shape, nullptr)) {
 		return;
 	}
 	if (useHoles.empty() && classifyEllipse(outer, s, work, shape)) {
+		return;
+	}
+	if (useHoles.empty() && !spansWork(outer, work) && classifyRoundRect(outer, s, work, shape)) {
+		return;
+	}
+	if (useHoles.empty() && !spansWork(outer, work) && classifyRect(outer, s, work, shape, true)) {
+		return;
+	}
+	if (useHoles.empty() && !strokeFirst &&
+		tryStroke(fg, outer, work.w, work.h, s, work, shape, nullptr)) {
 		return;
 	}
 	if (useHoles.empty() && classifyArc(outer, s, work, shape)) {
@@ -2306,13 +2353,66 @@ void classifyIsland(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>
 	if (useHoles.empty() && classifyPolyFamily(outer, work, shape)) {
 		return;
 	}
-	if (useHoles.empty() && !spansWork(outer, work) && classifyRoundRect(outer, s, work, shape)) {
-		return;
-	}
-	if (useHoles.empty() && !spansWork(outer, work) && classifyRect(outer, s, work, shape, true)) {
-		return;
-	}
 
+	std::vector<uint8_t> island(fg.size(), 0);
+	if (work.w > 0 && work.h > 0 && fg.size() >= static_cast<size_t>(work.w * work.h)) {
+		int seed = -1;
+		const glm::vec2 c = contourCentroid(outer);
+		const int cx = std::clamp(static_cast<int>(c.x), 0, work.w - 1);
+		const int cy = std::clamp(static_cast<int>(c.y), 0, work.h - 1);
+		const int cIdx = cy * work.w + cx;
+		if (fg[static_cast<size_t>(cIdx)] != 0 &&
+			pointInPoly({static_cast<float>(cx) + 0.5f, static_cast<float>(cy) + 0.5f}, outer)) {
+			seed = cIdx;
+		}
+		if (seed < 0) {
+			for (int y = 0; y < work.h && seed < 0; ++y) {
+				for (int x = 0; x < work.w && seed < 0; ++x) {
+					const size_t i = static_cast<size_t>(y * work.w + x);
+					if (fg[i] == 0) {
+						continue;
+					}
+					const glm::vec2 q{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
+					if (pointInPoly(q, outer)) {
+						bool inHole = false;
+						for (const auto& hole : useHoles) {
+							if (pointInPoly(q, hole)) {
+								inHole = true;
+								break;
+							}
+						}
+						if (!inHole) {
+							seed = static_cast<int>(i);
+						}
+					}
+				}
+			}
+		}
+		if (seed >= 0) {
+			std::vector<int> st;
+			st.push_back(seed);
+			island[static_cast<size_t>(seed)] = 1;
+			while (!st.empty()) {
+				const int cur = st.back();
+				st.pop_back();
+				const int x = cur % work.w;
+				const int y = cur / work.w;
+				const int nb[4] = {x > 0 ? cur - 1 : -1, x + 1 < work.w ? cur + 1 : -1,
+								   y > 0 ? cur - work.w : -1, y + 1 < work.h ? cur + work.h : -1};
+				for (int k : nb) {
+					if (k < 0 || fg[static_cast<size_t>(k)] == 0 ||
+						island[static_cast<size_t>(k)] != 0) {
+						continue;
+					}
+					island[static_cast<size_t>(k)] = 1;
+					st.push_back(k);
+				}
+			}
+		}
+	}
+	if (potraceFgToShape(island, s, work, shape)) {
+		return;
+	}
 	std::vector<std::vector<glm::vec2>> ringsMm;
 	ringsMm.push_back(loopToMm(outer, work));
 	for (const auto& hole : useHoles) {
@@ -2922,7 +3022,34 @@ bool shouldCompleteUnder(const TracePlate& under, const TraceShape& tagged) {
 	return minD < reach * 1.2f;
 }
 
+bool unionKeepsCoverage(const TraceShape& before, const TraceShape& after) {
+	glm::vec2 mn;
+	glm::vec2 mx;
+	shapeBoundsMm(before, mn, mx);
+	if (mx.x <= mn.x || mx.y <= mn.y) {
+		return true;
+	}
+	int samples = 0;
+	int inside = 0;
+	for (int j = 0; j < 5; ++j) {
+		for (int i = 0; i < 5; ++i) {
+			const float u = (static_cast<float>(i) + 0.5f) / 5.f;
+			const float v = (static_cast<float>(j) + 0.5f) / 5.f;
+			const glm::vec2 q{mn.x + u * (mx.x - mn.x), mn.y + v * (mx.y - mn.y)};
+			if (!shapeContainsMm(before, q)) {
+				continue;
+			}
+			++samples;
+			if (shapeContainsMm(after, q)) {
+				++inside;
+			}
+		}
+	}
+	return samples < 1 || inside * 4 >= samples * 3;
+}
+
 void unionPrimitiveInto(TraceShape& under, const TraceShape& extra) {
+	const TraceShape original = under;
 	glm::vec2 mn;
 	glm::vec2 mx;
 	glm::vec2 mn2;
@@ -2967,31 +3094,50 @@ void unionPrimitiveInto(TraceShape& under, const TraceShape& extra) {
 	}
 	std::sort(rings.begin(), rings.end(),
 			  [](const auto& a, const auto& b) { return shoelace(a) > shoelace(b); });
-	if (rings.size() == 1) {
+	TraceShape next = under;
+	const bool wasRound = original.kind == ShapeKind::Ellipse || original.kind == ShapeKind::Ring;
+	if (rings.size() == 1 && wasRound) {
 		glm::vec2 c;
 		float r = 0.f;
 		const float area = shoelace(rings[0]);
 		const float peri = perimeter(rings[0]);
 		const float circ = (4.f * 3.14159265f * area) / (peri * peri + 1e-6f);
 		if (circ >= 0.78f && enclosingCircle(rings[0], c, r)) {
-			under.kind = ShapeKind::Ellipse;
-			under.center = c;
-			under.radius = r;
-			under.radius2 = r;
-			under.evenOdd = 0;
-			under.stroked = 0;
-			under.path = circlePathMm(c, r);
+			next.kind = ShapeKind::Ellipse;
+			next.center = c;
+			next.radius = r;
+			next.radius2 = r;
+			next.evenOdd = 0;
+			next.stroked = 0;
+			next.path = circlePathMm(c, r);
+			if (unionKeepsCoverage(original, next)) {
+				under = std::move(next);
+			}
 			return;
 		}
 	}
-	under.kind = ShapeKind::Path;
-	under.stroked = 0;
-	under.evenOdd = rings.size() > 1 ? 1 : 0;
-	under.path = {};
-	for (const auto& ring : rings) {
-		ecs::CPath piece = polyPath(ring);
-		under.path.commands.insert(under.path.commands.end(), piece.commands.begin(),
-								   piece.commands.end());
+	next.kind = ShapeKind::Path;
+	next.stroked = 0;
+	next.evenOdd = rings.size() > 1 ? 1 : 0;
+	Work work;
+	work.w = gw;
+	work.h = gh;
+	work.drawX = mn.x;
+	work.drawY = mn.y;
+	work.drawW = spanX;
+	work.drawH = spanY;
+	TraceSettings ps;
+	ps.despeckleArea = 2.f;
+	if (!potraceFgToShape(fg, ps, work, next)) {
+		next.path = {};
+		for (const auto& ring : rings) {
+			ecs::CPath piece = polyPath(ring);
+			next.path.commands.insert(next.path.commands.end(), piece.commands.begin(),
+									  piece.commands.end());
+		}
+	}
+	if (unionKeepsCoverage(original, next)) {
+		under = std::move(next);
 	}
 }
 
@@ -3031,7 +3177,7 @@ glm::vec2 primitiveSeed(const TraceShape& shape) {
 	return 0.5f * (mn + mx);
 }
 
-void completeOccupiedHoles(TraceStack& stack) {
+void completeOccupiedHoles(TraceStack& stack, bool promoteCircular) {
 	for (int i = 0; i < static_cast<int>(stack.plates.size()); ++i) {
 		TracePlate& plate = stack.plates[static_cast<size_t>(i)];
 		if (!plate.included || plate.isField) {
@@ -3045,35 +3191,76 @@ void completeOccupiedHoles(TraceStack& stack) {
 			if (contours.size() < 2) {
 				continue;
 			}
-			// Drop only holes a later ink sits in; the traced outline stays as fitted.
+			int outer = 0;
+			float bestA = -1.f;
+			for (int c = 0; c < static_cast<int>(contours.size()); ++c) {
+				const float a = shoelace(contours[static_cast<size_t>(c)]);
+				if (a > bestA) {
+					bestA = a;
+					outer = c;
+				}
+			}
+			// Drop only holes a later filled ink sits in. Largest ring is the outer
+			// - flatten order is not a contract.
 			std::vector<uint8_t> occupied(contours.size(), 0);
 			bool any = false;
-			for (int j = i + 1; j < static_cast<int>(stack.plates.size()); ++j) {
-				const TracePlate& later = stack.plates[static_cast<size_t>(j)];
-				if (!later.included || later.isField || later.empty()) {
+			for (int h = 0; h < static_cast<int>(contours.size()); ++h) {
+				if (h == outer) {
 					continue;
 				}
-				for (const auto& laterShape : later.shapes) {
-					const glm::vec2 seed = primitiveSeed(laterShape);
-					if (!pointInPoly(seed, contours[0])) {
+				const auto& hole = contours[static_cast<size_t>(h)];
+				if (hole.size() < 3) {
+					occupied[static_cast<size_t>(h)] = 1;
+					any = true;
+					continue;
+				}
+				const float holeA = shoelace(hole);
+				const float holeP = perimeter(hole);
+				const float holeCirc = (4.f * 3.14159265f * holeA) / (holeP * holeP + 1e-6f);
+				if (!loopInside(hole, contours[static_cast<size_t>(outer)]) || holeCirc < 0.40f ||
+					holeA < 0.04f * bestA) {
+					occupied[static_cast<size_t>(h)] = 1;
+					any = true;
+					continue;
+				}
+				const glm::vec2 mid = contourCentroid(hole);
+				for (int j = i + 1; j < static_cast<int>(stack.plates.size()); ++j) {
+					const TracePlate& later = stack.plates[static_cast<size_t>(j)];
+					if (!later.included || later.isField || later.empty()) {
 						continue;
 					}
-					for (size_t h = 1; h < contours.size(); ++h) {
-						if (!occupied[h] && pointInPoly(seed, contours[h])) {
-							occupied[h] = 1;
-							any = true;
+					if (plateContainsMm(later, mid)) {
+						occupied[static_cast<size_t>(h)] = 1;
+						any = true;
+						break;
+					}
+					for (const auto& laterShape : later.shapes) {
+						if (laterShape.stroked) {
+							continue;
 						}
+						const glm::vec2 seed = primitiveSeed(laterShape);
+						if (pointInPoly(seed, hole) || shapeContainsMm(laterShape, mid)) {
+							occupied[static_cast<size_t>(h)] = 1;
+							any = true;
+							break;
+						}
+					}
+					if (occupied[static_cast<size_t>(h)]) {
+						break;
 					}
 				}
 			}
 			if (!any) {
 				continue;
 			}
-			if (contours.size() == 2 && occupied[1] &&
-				applyCircularStrokeMm(shape, contours[0], contours[1])) {
+			const int hole0 = outer == 0 ? 1 : 0;
+			if (promoteCircular && contours.size() == 2 && occupied[static_cast<size_t>(hole0)] &&
+				applyCircularStrokeMm(shape, contours[static_cast<size_t>(outer)],
+									  contours[static_cast<size_t>(hole0)])) {
 				continue;
 			}
-			if (shape.kind == ShapeKind::Ring && contours.size() == 2 && occupied[1]) {
+			if (promoteCircular && shape.kind == ShapeKind::Ring && contours.size() == 2 &&
+				occupied[static_cast<size_t>(hole0)]) {
 				shape.kind = ShapeKind::Ellipse;
 				shape.radius2 = shape.radius;
 				shape.evenOdd = 0;
@@ -3082,15 +3269,84 @@ void completeOccupiedHoles(TraceStack& stack) {
 				continue;
 			}
 			std::vector<std::vector<glm::vec2>> rings;
-			rings.push_back(contours[0]);
-			for (size_t h = 1; h < contours.size(); ++h) {
-				if (!occupied[h]) {
-					rings.push_back(contours[h]);
+			rings.push_back(contours[static_cast<size_t>(outer)]);
+			for (int h = 0; h < static_cast<int>(contours.size()); ++h) {
+				if (h != outer && !occupied[static_cast<size_t>(h)]) {
+					rings.push_back(contours[static_cast<size_t>(h)]);
 				}
 			}
 			shape.kind = ShapeKind::Path;
 			shape.evenOdd = rings.size() > 1 ? 1 : 0;
-			ecs::CPath rebuilt = pathEdit::fitRingsToPath(rings, 1.2f);
+			const auto parts = splitSubpaths(shape.path);
+			if (parts.size() == contours.size() && outer >= 0 &&
+				outer < static_cast<int>(parts.size())) {
+				ecs::CPath kept = parts[static_cast<size_t>(outer)];
+				for (int h = 0; h < static_cast<int>(contours.size()); ++h) {
+					if (h != outer && !occupied[static_cast<size_t>(h)] &&
+						h < static_cast<int>(parts.size())) {
+						appendPath(kept, parts[static_cast<size_t>(h)]);
+					}
+				}
+				if (!kept.empty()) {
+					shape.path = std::move(kept);
+					continue;
+				}
+			}
+			if (!rings.empty() && !rings[0].empty()) {
+				glm::vec2 mn = rings[0][0];
+				glm::vec2 mx = rings[0][0];
+				for (const auto& ring : rings) {
+					for (const auto& p : ring) {
+						mn = glm::min(mn, p);
+						mx = glm::max(mx, p);
+					}
+				}
+				mn -= glm::vec2{2.f, 2.f};
+				mx += glm::vec2{2.f, 2.f};
+				const float spanX = std::max(4.f, mx.x - mn.x);
+				const float spanY = std::max(4.f, mx.y - mn.y);
+				const float scale = 384.f / std::max(spanX, spanY);
+				const int gw = std::max(8, static_cast<int>(std::ceil(spanX * scale)));
+				const int gh = std::max(8, static_cast<int>(std::ceil(spanY * scale)));
+				std::vector<uint8_t> mask(static_cast<size_t>(gw * gh), 0);
+				for (int y = 0; y < gh; ++y) {
+					for (int x = 0; x < gw; ++x) {
+						const glm::vec2 q{
+							mn.x + (static_cast<float>(x) + 0.5f) * spanX / static_cast<float>(gw),
+							mn.y + (static_cast<float>(y) + 0.5f) * spanY / static_cast<float>(gh)};
+						int wind = 0;
+						for (const auto& ring : rings) {
+							if (pointInPoly(q, ring)) {
+								++wind;
+							}
+						}
+						if ((wind & 1) != 0) {
+							mask[static_cast<size_t>(y * gw + x)] = 1;
+						}
+					}
+				}
+				Work work;
+				work.w = gw;
+				work.h = gh;
+				work.drawX = mn.x;
+				work.drawY = mn.y;
+				work.drawW = spanX;
+				work.drawH = spanY;
+				TraceSettings ps;
+				ps.despeckleArea = 2.f;
+				TraceShape tmp = shape;
+				if (potraceFgToShape(mask, ps, work, tmp)) {
+					shape.path = std::move(tmp.path);
+					shape.evenOdd = tmp.evenOdd;
+					continue;
+				}
+			}
+			ecs::CPath rebuilt;
+			if (rings.size() == 1) {
+				rebuilt = polyPath(rings[0]);
+			} else {
+				rebuilt = pathEdit::fitRingsToPath(rings, 1.2f);
+			}
 			if (rebuilt.empty()) {
 				rebuilt = polyPath(rings[0]);
 				for (size_t h = 1; h < rings.size(); ++h) {
@@ -3106,6 +3362,160 @@ void completeOccupiedHoles(TraceStack& stack) {
 
 void appendPath(ecs::CPath& dst, const ecs::CPath& src) {
 	dst.commands.insert(dst.commands.end(), src.commands.begin(), src.commands.end());
+}
+
+void outlinePlatePotrace(const std::vector<uint8_t>& fg, const TraceSettings& s, const Work& work,
+						 TracePlate& plate) {
+	if (work.w < 1 || work.h < 1 || fg.size() < static_cast<size_t>(work.w * work.h) ||
+		work.drawW <= 0.f || work.drawH <= 0.f) {
+		return;
+	}
+	ecs::CWorkingRaster wr;
+	wr.w = work.w;
+	wr.h = work.h;
+	wr.drawX = work.drawX;
+	wr.drawY = work.drawY;
+	wr.drawW = work.drawW;
+	wr.drawH = work.drawH;
+	wr.grey.assign(static_cast<size_t>(work.w * work.h), 255);
+	for (size_t i = 0; i < wr.grey.size(); ++i) {
+		if (fg[i]) {
+			wr.grey[i] = 0;
+		}
+	}
+
+	ecs::PotraceSettings ps;
+	ps.outputPolylines = s.outputPolylines;
+	ps.traceHoles = s.traceHoles;
+	ps.turdsize = std::max(0, s.turdsize);
+	ps.alphamax = s.alphamax;
+	ps.opticurve = s.opticurve;
+	ps.opttolerance = s.opttolerance;
+	ps.curveResolution = s.curveResolution;
+
+	ecs::CPaths bag;
+	finders::runPotrace(wr, ps, bag);
+	if (bag.paths.empty()) {
+		return;
+	}
+
+	struct Island {
+		ecs::CPath path;
+		std::vector<glm::vec2> loop;
+		float area = 0.f;
+	};
+	std::vector<Island> islands;
+	islands.reserve(bag.paths.size());
+	for (auto& path : bag.paths) {
+		if (path.empty()) {
+			continue;
+		}
+		auto contours = plot::flattenPathContours(path, 0.35f);
+		if (contours.empty() || contours.front().size() < 3) {
+			continue;
+		}
+		Island isl;
+		isl.path = std::move(path);
+		isl.loop = std::move(contours.front());
+		isl.area = shoelace(isl.loop);
+		if (isl.area < s.despeckleArea) {
+			continue;
+		}
+		islands.push_back(std::move(isl));
+	}
+	std::sort(islands.begin(), islands.end(),
+			  [](const Island& a, const Island& b) { return a.area > b.area; });
+
+	std::vector<char> used(islands.size(), 0);
+	for (size_t i = 0; i < islands.size(); ++i) {
+		if (used[i]) {
+			continue;
+		}
+		TraceShape shape;
+		shape.kind = ShapeKind::Path;
+		shape.path = std::move(islands[i].path);
+		for (size_t j = i + 1; j < islands.size(); ++j) {
+			if (used[j]) {
+				continue;
+			}
+			const glm::vec2 mid = contourCentroid(islands[j].loop);
+			if (pointInPoly(mid, islands[i].loop) && loopInside(islands[j].loop, islands[i].loop)) {
+				appendPath(shape.path, islands[j].path);
+				shape.evenOdd = 1;
+				used[j] = 1;
+				continue;
+			}
+			const float ar = islands[i].area > 1e-6f ? islands[j].area / islands[i].area : 0.f;
+			if (ar > 0.88f && pointInPoly(mid, islands[i].loop)) {
+				used[j] = 1;
+			}
+		}
+		used[i] = 1;
+		if (!shape.path.empty()) {
+			plate.shapes.push_back(std::move(shape));
+		}
+	}
+}
+
+bool potraceFgToShape(const std::vector<uint8_t>& fg, const TraceSettings& s, const Work& work,
+					  TraceShape& shape) {
+	TracePlate tmp;
+	outlinePlatePotrace(fg, s, work, tmp);
+	if (tmp.shapes.empty()) {
+		return false;
+	}
+	shape = std::move(tmp.shapes.front());
+	shape.kind = ShapeKind::Path;
+	shape.stroked = 0;
+	if (tmp.shapes.size() > 1) {
+		for (size_t i = 1; i < tmp.shapes.size(); ++i) {
+			appendPath(shape.path, tmp.shapes[i].path);
+			shape.evenOdd = 1;
+		}
+	}
+	return !shape.path.empty();
+}
+
+bool potraceExistingShape(TraceShape& shape) {
+	glm::vec2 mn;
+	glm::vec2 mx;
+	shapeBoundsMm(shape, mn, mx);
+	if (mx.x <= mn.x || mx.y <= mn.y) {
+		return false;
+	}
+	mn -= glm::vec2{2.f, 2.f};
+	mx += glm::vec2{2.f, 2.f};
+	const float spanX = std::max(4.f, mx.x - mn.x);
+	const float spanY = std::max(4.f, mx.y - mn.y);
+	const float scale = 384.f / std::max(spanX, spanY);
+	const int gw = std::max(8, static_cast<int>(std::ceil(spanX * scale)));
+	const int gh = std::max(8, static_cast<int>(std::ceil(spanY * scale)));
+	std::vector<uint8_t> fg(static_cast<size_t>(gw * gh), 0);
+	for (int y = 0; y < gh; ++y) {
+		for (int x = 0; x < gw; ++x) {
+			const glm::vec2 q{
+				mn.x + (static_cast<float>(x) + 0.5f) * spanX / static_cast<float>(gw),
+				mn.y + (static_cast<float>(y) + 0.5f) * spanY / static_cast<float>(gh)};
+			if (shapeContainsMm(shape, q)) {
+				fg[static_cast<size_t>(y * gw + x)] = 1;
+			}
+		}
+	}
+	Work work;
+	work.w = gw;
+	work.h = gh;
+	work.drawX = mn.x;
+	work.drawY = mn.y;
+	work.drawW = spanX;
+	work.drawH = spanY;
+	TraceSettings ps;
+	ps.despeckleArea = 2.f;
+	TraceShape next = shape;
+	if (!potraceFgToShape(fg, ps, work, next)) {
+		return false;
+	}
+	shape = std::move(next);
+	return true;
 }
 
 std::vector<ecs::CPath> splitSubpaths(const ecs::CPath& path) {
@@ -3252,7 +3662,39 @@ void retargetCutsWithPrimitive(TraceStack& stack, int plate, int shape, float co
 			continue;
 		}
 		if (j < plate && shouldCompleteUnder(other, tagged)) {
-			const int ui = nearestShape(other, primitiveSeed(tagged));
+			const float touchTol = contactTol(other, taggedPlate, contactMm);
+			int ui = -1;
+			for (int si = 0; si < static_cast<int>(other.shapes.size()); ++si) {
+				const auto& cand = other.shapes[static_cast<size_t>(si)];
+				if (shapeContainsMm(cand, primitiveSeed(tagged)) ||
+					shapeContainsMm(tagged, primitiveSeed(cand))) {
+					ui = si;
+					break;
+				}
+				const auto own = shapeContours(cand);
+				const auto tc = shapeContours(tagged);
+				bool touch = false;
+				for (const auto& ring : own) {
+					for (const auto& p : ring) {
+						for (const auto& otherRing : tc) {
+							if (distToPoly(p, otherRing) <= touchTol) {
+								touch = true;
+								break;
+							}
+						}
+						if (touch) {
+							break;
+						}
+					}
+					if (touch) {
+						break;
+					}
+				}
+				if (touch) {
+					ui = si;
+					break;
+				}
+			}
 			if (ui >= 0) {
 				unionPrimitiveInto(other.shapes[static_cast<size_t>(ui)], tagged);
 			}
@@ -3521,6 +3963,21 @@ int runStackWork(Work img, TraceSettings s, TraceStack& stack, Progress* progres
 		if (area[static_cast<size_t>(i)] < 8) {
 			continue;
 		}
+		if (inkParked(s, colors[static_cast<size_t>(i)])) {
+			continue;
+		}
+		bool keptLocked = false;
+		const float lockTol2 = floodLabTol(s.satFloor) * floodLabTol(s.satFloor);
+		for (const auto& plate : kept.plates) {
+			if (plate.locked && plate.included && !plate.isField &&
+				labCloseCol(plate.color, colors[static_cast<size_t>(i)], lockTol2)) {
+				keptLocked = true;
+				break;
+			}
+		}
+		if (keptLocked) {
+			continue;
+		}
 		live.push_back(i);
 	}
 	std::sort(live.begin(), live.end(), [&](int a, int b) {
@@ -3556,8 +4013,15 @@ int runStackWork(Work img, TraceSettings s, TraceStack& stack, Progress* progres
 			plate.fillStyle = 1;
 			dilate(fg, img.w, img.h, 2);
 		}
-		auto loops = marchingLoops(fg, img.w, img.h);
-		finishPlate(fg, std::move(loops), s, img, plate);
+		if (s.selectFitPx != 0) {
+			fitMask(fg, img.w, img.h, s.selectFitPx);
+		}
+		if (s.classifyShapes) {
+			auto loops = marchingLoops(fg, img.w, img.h);
+			finishPlate(fg, std::move(loops), s, img, plate);
+		} else {
+			outlinePlatePotrace(fg, s, img, plate);
+		}
 		if (!plate.empty()) {
 			stack.plates.push_back(std::move(plate));
 		}
@@ -3570,8 +4034,11 @@ int runStackWork(Work img, TraceSettings s, TraceStack& stack, Progress* progres
 		}
 	}
 	const int n = splice();
-	completeOccupiedHoles(stack);
-	completeSharedBoundaries(stack, s.contactTolMm);
+	completeOccupiedHoles(stack, s.classifyShapes);
+	if (s.classifyShapes) {
+		completeSharedBoundaries(stack, s.contactTolMm);
+		completeOccupiedHoles(stack, true);
+	}
 	reassignZ(stack);
 	return n;
 }
@@ -3600,6 +4067,146 @@ int flattenStack(const TraceStack& stack, ecs::CPaths& out) {
 		}
 	}
 	return static_cast<int>(out.paths.size());
+}
+
+void fitSelectionMask(std::vector<uint8_t>& fg, int w, int h, int fitPx) {
+	fitMask(fg, w, h, fitPx);
+}
+
+bool wand(const rig::pixel::Raster& src, const TraceSettings& settings, float seedX, float seedY,
+		  float tolerance, TraceShape& outShape, glm::vec4& outColor, float drawX, float drawY,
+		  float drawW, float drawH) {
+	outShape = {};
+	outColor = {0.f, 0.f, 0.f, 1.f};
+	if (src.width < 2 || src.height < 2) {
+		return false;
+	}
+	Work img = makeWork(src, drawX, drawY, drawW, drawH, settings.workDim, nullptr);
+	if (img.w < 2 || img.h < 2) {
+		return false;
+	}
+	const glm::vec2 seedPx = img.toPx(seedX, seedY);
+	const int sx = static_cast<int>(std::round(seedPx.x));
+	const int sy = static_cast<int>(std::round(seedPx.y));
+	if (sx < 0 || sy < 0 || sx >= img.w || sy >= img.h) {
+		return false;
+	}
+
+	const uint8_t* seed = img.px(sx, sy);
+	const bool clearSeed = seed[3] < 16;
+	const float sr = static_cast<float>(seed[0]);
+	const float sg = static_cast<float>(seed[1]);
+	const float sb = static_cast<float>(seed[2]);
+	// 441.68 = max RGB distance (black to white); tolerance scales it.
+	const float maxDist = std::clamp(tolerance, 0.f, 1.f) * 441.68f;
+	const float maxDist2 = maxDist * maxDist;
+	auto matches = [&](const uint8_t* p) {
+		if (clearSeed) {
+			return p[3] < 16;
+		}
+		if (p[3] < 16) {
+			return false;
+		}
+		const float dr = static_cast<float>(p[0]) - sr;
+		const float dg = static_cast<float>(p[1]) - sg;
+		const float db = static_cast<float>(p[2]) - sb;
+		return dr * dr + dg * dg + db * db <= maxDist2;
+	};
+
+	std::vector<uint8_t> fg(static_cast<size_t>(img.w * img.h), 0);
+	std::vector<int> pending;
+	pending.push_back(sy * img.w + sx);
+	fg[static_cast<size_t>(sy * img.w + sx)] = 1;
+	double accR = 0.0;
+	double accG = 0.0;
+	double accB = 0.0;
+	size_t count = 0;
+	while (!pending.empty()) {
+		const int at = pending.back();
+		pending.pop_back();
+		const int x = at % img.w;
+		const int y = at / img.w;
+		const uint8_t* p = img.px(x, y);
+		accR += p[0];
+		accG += p[1];
+		accB += p[2];
+		++count;
+		const int nbr[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+		for (const auto& n : nbr) {
+			if (n[0] < 0 || n[1] < 0 || n[0] >= img.w || n[1] >= img.h) {
+				continue;
+			}
+			const int idx = n[1] * img.w + n[0];
+			if (fg[static_cast<size_t>(idx)]) {
+				continue;
+			}
+			if (matches(img.px(n[0], n[1]))) {
+				fg[static_cast<size_t>(idx)] = 1;
+				pending.push_back(idx);
+			}
+		}
+	}
+
+	if (settings.selectFitPx != 0) {
+		fitMask(fg, img.w, img.h, settings.selectFitPx);
+	}
+	TracePlate plate;
+	if (settings.classifyShapes) {
+		auto loops = marchingLoops(fg, img.w, img.h);
+		finishPlate(fg, std::move(loops), settings, img, plate);
+	} else {
+		outlinePlatePotrace(fg, settings, img, plate);
+	}
+	if (plate.shapes.empty() || plate.shapes.front().path.empty()) {
+		return false;
+	}
+	// The flood is one island; shapes.front() is the largest if it split.
+	outShape = std::move(plate.shapes.front());
+	const double n = static_cast<double>(std::max<size_t>(1, count));
+	outColor = {static_cast<float>(accR / n / 255.0), static_cast<float>(accG / n / 255.0),
+				static_cast<float>(accB / n / 255.0), clearSeed ? 0.f : 1.f};
+	return true;
+}
+
+int sampleInks(const rig::pixel::Raster& src, const TraceSettings& settings, TraceSample& out,
+			   float drawX, float drawY, float drawW, float drawH) {
+	out = {};
+	if (src.width < 2 || src.height < 2) {
+		return 0;
+	}
+	Work img = makeWork(src, drawX, drawY, drawW, drawH, settings.workDim, nullptr);
+	if (img.w < 2 || img.h < 2) {
+		return 0;
+	}
+	if (settings.invert) {
+		for (size_t i = 0; i < img.rgba.size(); i += 4) {
+			img.rgba[i] = static_cast<uint8_t>(255 - img.rgba[i]);
+			img.rgba[i + 1] = static_cast<uint8_t>(255 - img.rgba[i + 1]);
+			img.rgba[i + 2] = static_cast<uint8_t>(255 - img.rgba[i + 2]);
+		}
+	}
+	boxBlur(img, std::min(settings.blurRadius, 4.f));
+	std::vector<uint8_t> labels;
+	std::vector<glm::vec4> colors;
+	const int want =
+		std::clamp(settings.inkCount > 0 ? settings.inkCount : settings.posterizeLevels, 2, 8);
+	if (settings.hueDetect) {
+		floodSelectInks(img, want, settings.satFloor, settings.despeckleArea, labels, colors);
+	} else {
+		kmeansRgb(img, want, labels, colors);
+	}
+	speckleClean(labels, img.w, img.h);
+	maskTransparentLabels(img, labels);
+	out.w = img.w;
+	out.h = img.h;
+	out.drawX = img.drawX;
+	out.drawY = img.drawY;
+	out.drawW = img.drawW;
+	out.drawH = img.drawH;
+	out.labels = std::move(labels);
+	out.colors = std::move(colors);
+	out.included.assign(out.colors.size(), 1);
+	return static_cast<int>(out.colors.size());
 }
 
 void plannedWorkSize(int srcW, int srcH, int workDim, int& outW, int& outH) {
@@ -4013,6 +4620,21 @@ bool applyShapeKind(TraceStack& stack, int plate, int shape, ShapeKind kind, flo
 	} else {
 		mark.kind = ShapeKind::Path;
 		mark.stroked = 0;
+		if (!potraceExistingShape(mark) && !contours.empty()) {
+			bool hasCubic = false;
+			for (const auto& cmd : mark.path.commands) {
+				if (cmd.type == ecs::CPath::Cmd::CubicTo) {
+					hasCubic = true;
+					break;
+				}
+			}
+			if (!hasCubic) {
+				ecs::CPath fitted = pathEdit::fitRingsToPath(contours, 0.8f);
+				if (!fitted.empty()) {
+					mark.path = std::move(fitted);
+				}
+			}
+		}
 	}
 	ink.locked = true;
 	retargetCutsWithPrimitive(stack, plate, shape, contactTolMm);

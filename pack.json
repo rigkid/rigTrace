@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "Rigkid",
   "license": "MIT Rigkid Contributors",
-  "description": "Raster-to-path tracing library - flood-select colour then outline. Classify square / rect / circle last. CODE ONLY. No Potrace.",
+  "description": "Raster-to-path tracing library - flood-select colour then Potrace outline. Classify is opt-in. CODE ONLY. Outline pulls rigPlotFinders (GPL).",
   "dependencies": [
     {
       "name": "rigPlotComponent",
@@ -15,6 +15,11 @@
     {
       "name": "rigImage",
       "url": "https://github.com/rigkid/rigImage.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigPlotFinders",
+      "url": "https://github.com/rigkid/rigPlotFinders.git",
       "ref": "main"
     }
   ],

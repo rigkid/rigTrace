@@ -9,6 +9,7 @@
 
 #include "CPath.h"
 #include "CPaths.h"
+#include "Image.h"
 #include "Raster.h"
 #include "Trace.h"
 #include "TraceStack.h"
@@ -193,10 +194,66 @@ bool yellowish(const glm::vec4& c) {
 	return c.r > 0.55f && c.g > 0.45f && c.b < 0.45f;
 }
 
+bool greenish(const glm::vec4& c) {
+	return c.g > 0.40f && c.g > c.r + 0.08f && c.g > c.b;
+}
+
+bool pinkish(const glm::vec4& c) {
+	return c.r > 0.55f && c.g > 0.40f && c.b > 0.45f && c.r >= c.g;
+}
+
+bool blackish(const glm::vec4& c) {
+	return std::max(c.r, std::max(c.g, c.b)) < 0.22f;
+}
+
 bool whitish(const glm::vec4& c) {
 	const float mx = std::max(c.r, std::max(c.g, c.b));
 	const float mn = std::min(c.r, std::min(c.g, c.b));
 	return mx > 0.82f && (mx - mn) < 0.16f;
+}
+
+bool plateMatchesPixel(const glm::vec4& plate, unsigned char r, unsigned char g, unsigned char b) {
+	const float dr = plate.r * 255.f - static_cast<float>(r);
+	const float dg = plate.g * 255.f - static_cast<float>(g);
+	const float db = plate.b * 255.f - static_cast<float>(b);
+	return (dr * dr + dg * dg + db * db) < 70.f * 70.f;
+}
+
+float coverageAgree(const rig::pixel::Raster& img, const rigkit::trace::TraceStack& stack,
+					float drawW, float drawH) {
+	if (img.width < 1 || img.height < 1) {
+		return 0.f;
+	}
+	auto pix = [&](int x, int y) -> const unsigned char* {
+		return img.rgba.data() + static_cast<size_t>((y * img.width + x) * 4);
+	};
+	auto sameSrc = [](const unsigned char* a, const unsigned char* b) {
+		const int dr = static_cast<int>(a[0]) - static_cast<int>(b[0]);
+		const int dg = static_cast<int>(a[1]) - static_cast<int>(b[1]);
+		const int db = static_cast<int>(a[2]) - static_cast<int>(b[2]);
+		return dr * dr + dg * dg + db * db < 40 * 40;
+	};
+	int agree = 0;
+	int total = 0;
+	for (int y = 1; y < img.height - 1; ++y) {
+		for (int x = 1; x < img.width - 1; ++x) {
+			const unsigned char* p = pix(x, y);
+			if (!sameSrc(p, pix(x - 1, y)) || !sameSrc(p, pix(x + 1, y)) ||
+				!sameSrc(p, pix(x, y - 1)) || !sameSrc(p, pix(x, y + 1))) {
+				continue;
+			}
+			const float mx = (static_cast<float>(x) + 0.5f) * drawW / static_cast<float>(img.width);
+			const float my =
+				(static_cast<float>(y) + 0.5f) * drawH / static_cast<float>(img.height);
+			const int hit = rigkit::trace::hitPlate(stack, mx, my);
+			++total;
+			if (hit >= 0 &&
+				plateMatchesPixel(stack.plates[static_cast<size_t>(hit)].color, p[0], p[1], p[2])) {
+				++agree;
+			}
+		}
+	}
+	return total > 0 ? static_cast<float>(agree) / static_cast<float>(total) : 0.f;
 }
 
 bool hasKind(const rigkit::trace::TracePlate& plate, rigkit::trace::ShapeKind kind) {
@@ -212,13 +269,19 @@ const rigkit::trace::TraceShape* firstShape(const rigkit::trace::TracePlate& pla
 	return plate.shapes.empty() ? nullptr : &plate.shapes.front();
 }
 
+rigkit::trace::TraceSettings classifyOn() {
+	rigkit::trace::TraceSettings s;
+	s.classifyShapes = true;
+	return s;
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
 	{
 		auto img = makeRgba(64, 64, 255, 255, 255);
 		fillRect(img, 12, 12, 52, 52, 0, 0, 0);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -266,7 +329,7 @@ int main() {
 	{
 		auto disk = makeRgba(64, 64, 255, 255, 255);
 		fillCircle(disk, 32.f, 32.f, 16.f, 0, 0, 0);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -308,7 +371,7 @@ int main() {
 				}
 			}
 		}
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 5;
 		s.keepBackground = true;
@@ -354,7 +417,7 @@ int main() {
 		auto hole = makeRgba(80, 80, 40, 90, 220);
 		fillCircle(hole, 40.f, 40.f, 22.f, 250, 250, 250);
 		fillCircle(hole, 40.f, 40.f, 8.f, 40, 90, 220);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = true;
@@ -405,7 +468,7 @@ int main() {
 				}
 			}
 		}
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = true;
@@ -455,7 +518,7 @@ int main() {
 				put(hatch, x, y, 40, 90, 220);
 			}
 		}
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = true;
@@ -485,7 +548,7 @@ int main() {
 		auto mound = makeRgba(96, 96, 40, 90, 220);
 		fillCircle(mound, 48.f, 48.f, 28.f, 240, 210, 40);
 		fillCircle(mound, 38.f, 40.f, 11.f, 250, 250, 250);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 3;
 		s.keepBackground = true;
@@ -555,7 +618,7 @@ int main() {
 		auto card = makeRgba(80, 80, 40, 90, 220);
 		fillRoundRect(card, 12.f, 14.f, 68.f, 66.f, 10.f, 240, 210, 40);
 		fillCircle(card, 28.f, 28.f, 7.f, 250, 250, 250);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 3;
 		s.keepBackground = true;
@@ -616,7 +679,7 @@ int main() {
 		auto rim = makeRgba(80, 80, 40, 90, 220);
 		fillCircle(rim, 40.f, 40.f, 18.f, 250, 250, 250);
 		fillCircle(rim, 40.f, 40.f, 14.f, 20, 20, 20);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 3;
 		s.keepBackground = true;
@@ -651,7 +714,7 @@ int main() {
 	{
 		auto bar = makeRgba(80, 40, 255, 255, 255);
 		fillRect(bar, 8, 16, 72, 24, 20, 20, 20);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -678,7 +741,7 @@ int main() {
 				put(tri, x, y, 20, 20, 20);
 			}
 		}
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -718,7 +781,7 @@ int main() {
 				put(dia, x, y, 20, 20, 20);
 			}
 		}
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -761,7 +824,7 @@ int main() {
 				}
 			}
 		}
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -790,7 +853,7 @@ int main() {
 		auto donut = makeRgba(80, 80, 40, 90, 220);
 		fillCircle(donut, 40.f, 40.f, 24.f, 250, 250, 250);
 		fillCircle(donut, 40.f, 40.f, 8.f, 40, 90, 220);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = true;
@@ -817,7 +880,7 @@ int main() {
 	{
 		auto oval = makeRgba(80, 50, 255, 255, 255);
 		fillEllipse(oval, 40.f, 25.f, 28.f, 14.f, 20, 20, 20);
-		rigkit::trace::TraceSettings s;
+		auto s = classifyOn();
 		s.hueDetect = false;
 		s.inkCount = 2;
 		s.keepBackground = false;
@@ -843,6 +906,208 @@ int main() {
 				}
 			}
 			std::fprintf(stderr, "trace_smoke: oval was not an Ellipse\n");
+			return 1;
+		}
+	}
+
+	{
+		auto blob = makeRgba(96, 64, 255, 255, 255);
+		fillCircle(blob, 34.f, 32.f, 22.f, 20, 20, 20);
+		fillCircle(blob, 62.f, 32.f, 22.f, 20, 20, 20);
+		auto s = classifyOn();
+		s.hueDetect = false;
+		s.inkCount = 2;
+		s.keepBackground = false;
+		s.dropBackground = true;
+		rigkit::trace::TraceStack stack;
+		rigkit::trace::runStack(blob, s, stack, 0.f, 0.f, 96.f, 64.f);
+		int pathI = -1;
+		int shapeI = -1;
+		int leftoverCubics = 0;
+		for (int i = 0; i < static_cast<int>(stack.plates.size()); ++i) {
+			const auto& plate = stack.plates[static_cast<size_t>(i)];
+			if (plate.isField) {
+				continue;
+			}
+			for (int j = 0; j < static_cast<int>(plate.shapes.size()); ++j) {
+				const auto& shape = plate.shapes[static_cast<size_t>(j)];
+				int cubics = 0;
+				for (const auto& cmd : shape.path.commands) {
+					if (cmd.type == rigkit::ecs::CPath::Cmd::CubicTo) {
+						++cubics;
+					}
+				}
+				std::printf("  leftover plate %d kind=%s cubics=%d cmds=%d\n", i,
+							rigkit::trace::shapeKindName(shape.kind), cubics,
+							static_cast<int>(shape.path.commands.size()));
+				if (pathI < 0) {
+					pathI = i;
+					shapeI = j;
+					leftoverCubics = cubics;
+				}
+				if (shape.kind == rigkit::trace::ShapeKind::Path && cubics > leftoverCubics) {
+					pathI = i;
+					shapeI = j;
+					leftoverCubics = cubics;
+				}
+			}
+		}
+		if (pathI < 0 || leftoverCubics < 4) {
+			std::fprintf(stderr, "trace_smoke: leftover Path was not Potrace cubics\n");
+			return 1;
+		}
+		if (!rigkit::trace::applyShapeKind(stack, pathI, shapeI, rigkit::trace::ShapeKind::Path)) {
+			std::fprintf(stderr, "trace_smoke: Path promotion apply failed\n");
+			return 1;
+		}
+		const auto& promoted =
+			stack.plates[static_cast<size_t>(pathI)].shapes[static_cast<size_t>(shapeI)];
+		int promotedCubics = 0;
+		for (const auto& cmd : promoted.path.commands) {
+			if (cmd.type == rigkit::ecs::CPath::Cmd::CubicTo) {
+				++promotedCubics;
+			}
+		}
+		std::printf("path promote: leftoverCubics=%d promotedCubics=%d kind=%s\n", leftoverCubics,
+					promotedCubics, rigkit::trace::shapeKindName(promoted.kind));
+		if (promoted.kind != rigkit::trace::ShapeKind::Path || promotedCubics < 4) {
+			std::fprintf(stderr, "trace_smoke: Path promotion lost Potrace cubics\n");
+			return 1;
+		}
+	}
+
+	{
+		// Screenshot scene: blue field, green peanut, 4 pinks, 2 yellow rects,
+		// 2 black circles overlapping the left edge of each yellow.
+		constexpr int kW = 192;
+		constexpr int kH = 128;
+		auto scene = makeRgba(kW, kH, 40, 90, 220);
+		fillCircle(scene, 56.f, 64.f, 42.f, 70, 180, 80);
+		fillCircle(scene, 136.f, 64.f, 42.f, 70, 180, 80);
+		fillCircle(scene, 40.f, 32.f, 7.f, 230, 160, 170);
+		fillCircle(scene, 152.f, 32.f, 7.f, 230, 160, 170);
+		fillCircle(scene, 40.f, 96.f, 7.f, 230, 160, 170);
+		fillCircle(scene, 152.f, 96.f, 7.f, 230, 160, 170);
+		fillRect(scene, 58, 56, 78, 76, 240, 210, 40);
+		fillRect(scene, 114, 56, 134, 76, 240, 210, 40);
+		fillCircle(scene, 58.f, 66.f, 7.f, 20, 20, 20);
+		fillCircle(scene, 114.f, 66.f, 7.f, 20, 20, 20);
+
+		const glm::vec2 leftYellow{68.f, 66.f};
+		const glm::vec2 rightYellow{124.f, 66.f};
+
+		rigkit::trace::TraceSettings s;
+		s.hueDetect = false;
+		s.inkCount = 5;
+		s.keepBackground = true;
+		s.completeUnder = false;
+		s.hatchAsFill = true;
+		s.despeckleArea = 8.f;
+		rigkit::trace::TraceStack stack;
+		const int n = rigkit::trace::runStack(scene, s, stack, 0.f, 0.f, static_cast<float>(kW),
+											  static_cast<float>(kH));
+		int yellowI = -1;
+		int yellowShapes = 0;
+		int greens = 0;
+		int pinks = 0;
+		int blacks = 0;
+		for (int i = 0; i < static_cast<int>(stack.plates.size()); ++i) {
+			const auto& plate = stack.plates[static_cast<size_t>(i)];
+			std::printf("  peanut plate %d %s shapes=%d rgb=%.2f %.2f %.2f field=%d\n", i,
+						rigkit::trace::plateInkName(plate).c_str(),
+						static_cast<int>(plate.shapes.size()), plate.color.r, plate.color.g,
+						plate.color.b, static_cast<int>(plate.isField));
+			for (const auto& shape : plate.shapes) {
+				int moves = 0;
+				for (const auto& c : shape.path.commands) {
+					if (c.type == rigkit::ecs::CPath::Cmd::MoveTo) {
+						++moves;
+					}
+				}
+				std::printf("    kind=%s evenOdd=%d stroked=%d cmds=%d rings=%d\n",
+							rigkit::trace::shapeKindName(shape.kind),
+							static_cast<int>(shape.evenOdd), static_cast<int>(shape.stroked),
+							static_cast<int>(shape.path.commands.size()), moves);
+			}
+			if (yellowish(plate.color)) {
+				yellowI = i;
+				yellowShapes = static_cast<int>(plate.shapes.size());
+			}
+			if (greenish(plate.color)) {
+				++greens;
+			}
+			if (pinkish(plate.color)) {
+				++pinks;
+			}
+			if (blackish(plate.color) && !plate.isField) {
+				++blacks;
+			}
+		}
+		const int hitL = rigkit::trace::hitPlate(stack, leftYellow.x, leftYellow.y);
+		const int hitR = rigkit::trace::hitPlate(stack, rightYellow.x, rightYellow.y);
+		const float cover =
+			coverageAgree(scene, stack, static_cast<float>(kW), static_cast<float>(kH));
+		std::printf("peanut: plates=%d yellowShapes=%d hitL=%d hitR=%d cover=%.3f green=%d pink=%d "
+					"black=%d\n",
+					n, yellowShapes, hitL, hitR, cover, greens, pinks, blacks);
+		int greenEven = 0;
+		for (const auto& plate : stack.plates) {
+			if (greenish(plate.color)) {
+				for (const auto& shape : plate.shapes) {
+					if (shape.evenOdd) {
+						++greenEven;
+					}
+				}
+			}
+		}
+		const bool yellowHits =
+			yellowI >= 0 && hitL == yellowI && hitR == yellowI && yellowShapes >= 2;
+		if (!yellowHits || cover < 0.93f || greenEven != 0) {
+			std::fprintf(stderr, "trace_smoke: peanut islands or coverage failed (evenOdd=%d)\n",
+						 greenEven);
+			return 1;
+		}
+	}
+
+	if (argc > 1) {
+		rig::pixel::Raster src;
+		if (!rig::image::load(argv[1], src)) {
+			std::fprintf(stderr, "trace_smoke: load failed %s\n", argv[1]);
+			return 1;
+		}
+		rigkit::trace::TraceSettings s;
+		s.keepBackground = true;
+		s.completeUnder = false;
+		s.hatchAsFill = true;
+		rigkit::trace::TraceStack stack;
+		const float dw = static_cast<float>(src.width);
+		const float dh = static_cast<float>(src.height);
+		const int n = rigkit::trace::runStack(src, s, stack, 0.f, 0.f, dw, dh);
+		int yellowShapes = 0;
+		int greenEven = 0;
+		for (int i = 0; i < static_cast<int>(stack.plates.size()); ++i) {
+			const auto& plate = stack.plates[static_cast<size_t>(i)];
+			std::printf("  file plate %d %s shapes=%d rgb=%.2f %.2f %.2f field=%d\n", i,
+						rigkit::trace::plateInkName(plate).c_str(),
+						static_cast<int>(plate.shapes.size()), plate.color.r, plate.color.g,
+						plate.color.b, static_cast<int>(plate.isField));
+			for (const auto& shape : plate.shapes) {
+				std::printf(
+					"    kind=%s evenOdd=%d cmds=%d\n", rigkit::trace::shapeKindName(shape.kind),
+					static_cast<int>(shape.evenOdd), static_cast<int>(shape.path.commands.size()));
+				if (yellowish(plate.color)) {
+					++yellowShapes;
+				}
+				if (greenish(plate.color) && shape.evenOdd) {
+					++greenEven;
+				}
+			}
+		}
+		const float cover = coverageAgree(src, stack, dw, dh);
+		std::printf("file: %s plates=%d yellowShapes=%d cover=%.3f greenEven=%d\n", argv[1], n,
+					yellowShapes, cover, greenEven);
+		if (yellowShapes < 2 || greenEven != 0 || cover < 0.85f) {
+			std::fprintf(stderr, "trace_smoke: file means test failed\n");
 			return 1;
 		}
 	}

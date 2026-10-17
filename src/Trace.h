@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Raster-to-path trace: ink plates, classified shapes, flatten.
+ * @brief Raster-to-path trace: ink plates, Potrace outlines, optional classify.
  */
 #pragma once
 
@@ -10,7 +10,9 @@
 #include "TraceSettings.h"
 #include "TraceStack.h"
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace rigkit {
 class Progress;
@@ -21,6 +23,53 @@ namespace trace {
  * @param workDim 0 = native. Else max edge in pixels.
  */
 void plannedWorkSize(int srcW, int srcH, int workDim, int& outW, int& outH);
+
+/**
+ * @brief One flood-select pass without outline. For colour chips and mask preview.
+ */
+struct TraceSample {
+	int w = 0;
+	int h = 0;
+	float drawX = 0.f;
+	float drawY = 0.f;
+	float drawW = 0.f;
+	float drawH = 0.f;
+	std::vector<uint8_t> labels;
+	std::vector<glm::vec4> colors;
+	std::vector<uint8_t> included;
+
+	bool empty() const {
+		return w < 1 || h < 1 || colors.empty() || labels.size() < static_cast<size_t>(w * h);
+	}
+};
+
+/**
+ * @brief Cluster inks only (no Potrace). Work size follows `settings.workDim`.
+ * @return Colour count. 0 if the raster is empty.
+ */
+int sampleInks(const rig::pixel::Raster& src, const TraceSettings& settings, TraceSample& out,
+			   float drawX = 0.f, float drawY = 0.f, float drawW = 0.f, float drawH = 0.f);
+
+/**
+ * @brief Grow or shrink a binary mask. Negative fit skips blobs whose min
+ * side is at most `2 * |fit|` so 3x3 islands survive extract-4.
+ */
+void fitSelectionMask(std::vector<uint8_t>& fg, int w, int h, int fitPx);
+
+/**
+ * @brief Magic-wand select: flood one similar-colour region around a seed.
+ * @details Seed is in document units inside the draw rect (same mapping as
+ * `run`). Flood is 4-connected on the work image; @p tolerance 0 (exact) to
+ * 1 (everything) scales the accepted RGB distance. A transparent seed floods
+ * the transparent region instead. The region outlines like a trace plate -
+ * `settings.classifyShapes` picks classify vs faithful outline.
+ * @param outColor Mean colour of the selected pixels (alpha 0 on a
+ * transparent seed).
+ * @return false when the seed misses the raster or the region despeckles away.
+ */
+bool wand(const rig::pixel::Raster& src, const TraceSettings& settings, float seedX, float seedY,
+		  float tolerance, TraceShape& outShape, glm::vec4& outColor, float drawX = 0.f,
+		  float drawY = 0.f, float drawW = 0.f, float drawH = 0.f);
 
 /**
  * @brief Trace a colour raster to a back-to-front ink stack.
