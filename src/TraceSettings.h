@@ -8,11 +8,7 @@ namespace rigkit {
 namespace trace {
 
 /** @brief How freeform spans store handles after classify rejects a primitive. */
-enum class HandleMode : int {
-	Free = 0,
-	CollinearSmooth = 1,
-	AxisStraight = 2
-};
+enum class HandleMode : int { Free = 0, CollinearSmooth = 1, AxisStraight = 2 };
 
 /**
  * @brief Filter-then-plate bag for `trace::runStack`.

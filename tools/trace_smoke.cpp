@@ -134,7 +134,8 @@ void countCmds(const rigkit::ecs::CPath& path, int& lines, int& cubics, int& clo
 bool isSquarePath(const rigkit::ecs::CPath& path) {
 	std::vector<glm::vec2> v;
 	for (const auto& c : path.commands) {
-		if (c.type == rigkit::ecs::CPath::Cmd::MoveTo || c.type == rigkit::ecs::CPath::Cmd::LineTo) {
+		if (c.type == rigkit::ecs::CPath::Cmd::MoveTo ||
+			c.type == rigkit::ecs::CPath::Cmd::LineTo) {
 			v.push_back(c.p);
 		}
 	}
@@ -581,7 +582,7 @@ int main() {
 			return 1;
 		}
 		if (!rigkit::trace::applyShapeKind(stack, yellowI, 0, rigkit::trace::ShapeKind::Rect, -1.f,
-										  true)) {
+										   true)) {
 			std::fprintf(stderr, "trace_smoke: applyShapeKind Rect failed\n");
 			return 1;
 		}
@@ -629,7 +630,8 @@ int main() {
 				int pc = 0;
 				int closes = 0;
 				countCmds(shape.path, lines, pc, closes);
-				std::printf("  rim shape kind=%d evenOdd=%d stroked=%d r=%.1f sw=%.1f rgb=%.2f %.2f %.2f cubics=%d\n",
+				std::printf("  rim shape kind=%d evenOdd=%d stroked=%d r=%.1f sw=%.1f rgb=%.2f "
+							"%.2f %.2f cubics=%d\n",
 							static_cast<int>(shape.kind), static_cast<int>(shape.evenOdd),
 							static_cast<int>(shape.stroked), shape.radius, shape.strokeWidth,
 							plate.color.r, plate.color.g, plate.color.b, pc);
@@ -729,8 +731,7 @@ int main() {
 				if (shape.kind == rigkit::trace::ShapeKind::Line ||
 					(shape.kind == rigkit::trace::ShapeKind::Polygon &&
 					 (shape.family == rigkit::trace::PolyFamily::Rhombus ||
-					  shape.family == rigkit::trace::PolyFamily::Kite ||
-					  shape.sides == 4))) {
+					  shape.family == rigkit::trace::PolyFamily::Kite || shape.sides == 4))) {
 					rhomb = true;
 				}
 			}

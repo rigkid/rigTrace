@@ -1,14 +1,14 @@
 #include "Trace.h"
 
+#include "core/util/Progress.h"
 #include "PathFitOps.h"
 #include "PathFlatten.h"
-#include "core/util/Progress.h"
 
+#include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
-#include <glm/glm.hpp>
 #include <numeric>
 #include <unordered_map>
 #include <utility>
@@ -94,8 +94,9 @@ Work makeWork(const rig::pixel::Raster& src, float drawX, float drawY, float dra
 					src.rgba.size() >= static_cast<size_t>(src.width * src.height * 4);
 	for (int y = 0; y < out.h; ++y) {
 		if ((y & 63) == 0) {
-			tickProgress(progress, "Prepare", 0.02f + 0.08f * static_cast<float>(y) /
-														   static_cast<float>(std::max(1, out.h)));
+			tickProgress(progress, "Prepare",
+						 0.02f + 0.08f * static_cast<float>(y) /
+									 static_cast<float>(std::max(1, out.h)));
 			if (cancelled(progress)) {
 				out.w = 0;
 				out.h = 0;
@@ -156,7 +157,8 @@ struct Cluster {
 	int n = 0;
 };
 
-void kmeansRgb(const Work& img, int k, std::vector<uint8_t>& labels, std::vector<glm::vec4>& colors) {
+void kmeansRgb(const Work& img, int k, std::vector<uint8_t>& labels,
+			   std::vector<glm::vec4>& colors) {
 	k = std::clamp(k, 2, 8);
 	std::vector<Cluster> cents(static_cast<size_t>(k));
 	int seeded = 0;
@@ -165,7 +167,8 @@ void kmeansRgb(const Work& img, int k, std::vector<uint8_t>& labels, std::vector
 		if (p[3] < 16) {
 			continue;
 		}
-		cents[0] = {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]), 1};
+		cents[0] = {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]),
+					1};
 		seeded = 1;
 	}
 	const int step = std::max(1, (img.w * img.h) / 1200);
@@ -186,8 +189,8 @@ void kmeansRgb(const Work& img, int k, std::vector<uint8_t>& labels, std::vector
 			}
 			if (nearest > bestD) {
 				bestD = nearest;
-				best = {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]),
-						1};
+				best = {static_cast<float>(p[0]), static_cast<float>(p[1]),
+						static_cast<float>(p[2]), 1};
 			}
 		}
 		if (bestD <= 1.f) {
@@ -250,9 +253,7 @@ glm::vec3 rgbToLab(float r, float g, float b) {
 	float x = (R * 0.4124564f + G * 0.3575761f + B * 0.1804375f) / 0.95047f;
 	float y = R * 0.2126729f + G * 0.7151522f + B * 0.0721750f;
 	float z = (R * 0.0193339f + G * 0.1191920f + B * 0.9503041f) / 1.08883f;
-	auto f = [](float t) {
-		return t > 0.008856f ? std::cbrt(t) : t * 7.787f + 16.f / 116.f;
-	};
+	auto f = [](float t) { return t > 0.008856f ? std::cbrt(t) : t * 7.787f + 16.f / 116.f; };
 	x = f(x);
 	y = f(y);
 	z = f(z);
@@ -346,18 +347,18 @@ void mergeLockOffInks(std::vector<uint8_t>& labels, std::vector<glm::vec4>& colo
 		if (!parked(i)) {
 			continue;
 		}
-		const glm::vec3 ia = rgbToLab(colors[static_cast<size_t>(i)].r,
-									  colors[static_cast<size_t>(i)].g,
-									  colors[static_cast<size_t>(i)].b);
+		const glm::vec3 ia =
+			rgbToLab(colors[static_cast<size_t>(i)].r, colors[static_cast<size_t>(i)].g,
+					 colors[static_cast<size_t>(i)].b);
 		int best = -1;
 		float bestD = 1e12f;
 		auto consider = [&](int j, bool skipParked) {
 			if (j == i || (skipParked && parked(j))) {
 				return;
 			}
-			const glm::vec3 d = ia - rgbToLab(colors[static_cast<size_t>(j)].r,
-											  colors[static_cast<size_t>(j)].g,
-											  colors[static_cast<size_t>(j)].b);
+			const glm::vec3 d =
+				ia - rgbToLab(colors[static_cast<size_t>(j)].r, colors[static_cast<size_t>(j)].g,
+							  colors[static_cast<size_t>(j)].b);
 			const float d2 = glm::dot(d, d);
 			if (d2 < bestD) {
 				bestD = d2;
@@ -996,13 +997,13 @@ ecs::CPath stadiumPath(const glm::vec2& c, float halfAlong, float r, float ang, 
 	path.commands.push_back({Cmd::LineTo, rot(-halfAlong, -r), {}, {}});
 	path.commands.push_back({Cmd::CubicTo, rot(-halfAlong - r, 0.f), rot(-halfAlong, -r - k),
 							 rot(-halfAlong - r - k, 0.f)});
-	path.commands.push_back({Cmd::CubicTo, rot(-halfAlong, r), rot(-halfAlong - r, k),
-							 rot(-halfAlong, r + k)});
+	path.commands.push_back(
+		{Cmd::CubicTo, rot(-halfAlong, r), rot(-halfAlong - r, k), rot(-halfAlong, r + k)});
 	path.commands.push_back({Cmd::LineTo, rot(halfAlong, r), {}, {}});
 	path.commands.push_back({Cmd::CubicTo, rot(halfAlong + r, 0.f), rot(halfAlong, r + k),
 							 rot(halfAlong + r + k, 0.f)});
-	path.commands.push_back({Cmd::CubicTo, rot(halfAlong, -r), rot(halfAlong + r, -k),
-							 rot(halfAlong, -r - k)});
+	path.commands.push_back(
+		{Cmd::CubicTo, rot(halfAlong, -r), rot(halfAlong + r, -k), rot(halfAlong, -r - k)});
 	path.commands.push_back({Cmd::Close, {}, {}, {}});
 	return path;
 }
@@ -1076,7 +1077,8 @@ bool hatchy(const std::vector<uint8_t>& raw, int w, int h, int lab) {
 	int maxy = -1;
 	std::vector<int> st;
 	for (int i = 0; i < w * h; ++i) {
-		if (raw[static_cast<size_t>(i)] != static_cast<uint8_t>(lab) || seen[static_cast<size_t>(i)]) {
+		if (raw[static_cast<size_t>(i)] != static_cast<uint8_t>(lab) ||
+			seen[static_cast<size_t>(i)]) {
 			continue;
 		}
 		++ccs;
@@ -1095,8 +1097,8 @@ bool hatchy(const std::vector<uint8_t>& raw, int w, int h, int lab) {
 			miny = std::min(miny, y);
 			maxx = std::max(maxx, x);
 			maxy = std::max(maxy, y);
-			const int nb[4] = {x > 0 ? cur - 1 : -1, x + 1 < w ? cur + 1 : -1,
-							   y > 0 ? cur - w : -1, y + 1 < h ? cur + w : -1};
+			const int nb[4] = {x > 0 ? cur - 1 : -1, x + 1 < w ? cur + 1 : -1, y > 0 ? cur - w : -1,
+							   y + 1 < h ? cur + w : -1};
 			for (int k : nb) {
 				if (k < 0 || seen[static_cast<size_t>(k)] ||
 					raw[static_cast<size_t>(k)] != static_cast<uint8_t>(lab)) {
@@ -1247,7 +1249,8 @@ bool tryStroke(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>& out
 		return false;
 	}
 	const float width = 2.f * area / peri;
-	const float circ = (4.f * 3.14159265f * shoelace(outer)) / (perimeter(outer) * perimeter(outer) + 1e-6f);
+	const float circ =
+		(4.f * 3.14159265f * shoelace(outer)) / (perimeter(outer) * perimeter(outer) + 1e-6f);
 	if (width < 2.f || width > 0.38f * static_cast<float>(std::min(w, h))) {
 		return false;
 	}
@@ -1260,9 +1263,8 @@ bool tryStroke(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>& out
 	if (loops.empty()) {
 		return false;
 	}
-	std::sort(loops.begin(), loops.end(), [](const auto& a, const auto& b) {
-		return perimeter(a) > perimeter(b);
-	});
+	std::sort(loops.begin(), loops.end(),
+			  [](const auto& a, const auto& b) { return perimeter(a) > perimeter(b); });
 	auto center = loops.front();
 	if (center.size() < 2) {
 		return false;
@@ -1761,8 +1763,8 @@ bool classifyArc(const std::vector<glm::vec2>& loop, const TraceSettings& s, con
 	int li = 0;
 	float llen = 0.f;
 	for (int i = 0; i < n; ++i) {
-		const float e = glm::length(hull[static_cast<size_t>((i + 1) % n)] -
-								   hull[static_cast<size_t>(i)]);
+		const float e =
+			glm::length(hull[static_cast<size_t>((i + 1) % n)] - hull[static_cast<size_t>(i)]);
 		if (e > llen) {
 			llen = e;
 			li = i;
@@ -1853,8 +1855,8 @@ bool classifyArc(const std::vector<glm::vec2>& loop, const TraceSettings& s, con
 	shape.pie = pie ? 1 : 0;
 	shape.stroked = 0;
 	shape.evenOdd = 0;
-	shape.path = arcPathMm(shape.center, shape.radius, shape.radius2, shape.startDeg, shape.endDeg,
-						   pie);
+	shape.path =
+		arcPathMm(shape.center, shape.radius, shape.radius2, shape.startDeg, shape.endDeg, pie);
 	return true;
 }
 
@@ -2020,8 +2022,7 @@ std::vector<glm::vec2> convexHull(const std::vector<glm::vec2>& pts) {
 	};
 	std::vector<glm::vec2> lower;
 	for (const auto& q : p) {
-		while (lower.size() >= 2 &&
-			   cross(lower[lower.size() - 2], lower.back(), q) <= 0.f) {
+		while (lower.size() >= 2 && cross(lower[lower.size() - 2], lower.back(), q) <= 0.f) {
 			lower.pop_back();
 		}
 		lower.push_back(q);
@@ -2029,8 +2030,7 @@ std::vector<glm::vec2> convexHull(const std::vector<glm::vec2>& pts) {
 	std::vector<glm::vec2> upper;
 	for (int i = static_cast<int>(p.size()) - 1; i >= 0; --i) {
 		const auto& q = p[static_cast<size_t>(i)];
-		while (upper.size() >= 2 &&
-			   cross(upper[upper.size() - 2], upper.back(), q) <= 0.f) {
+		while (upper.size() >= 2 && cross(upper[upper.size() - 2], upper.back(), q) <= 0.f) {
 			upper.pop_back();
 		}
 		upper.push_back(q);
@@ -2107,8 +2107,8 @@ void collapseHull(std::vector<glm::vec2>& hull) {
 		int shortI = 0;
 		float shortL = 1e12f;
 		for (int i = 0; i < n; ++i) {
-			const float e = glm::length(hull[static_cast<size_t>((i + 1) % n)] -
-										hull[static_cast<size_t>(i)]);
+			const float e =
+				glm::length(hull[static_cast<size_t>((i + 1) % n)] - hull[static_cast<size_t>(i)]);
 			maxS = std::max(maxS, e);
 			if (e < shortL) {
 				shortL = e;
@@ -2203,8 +2203,8 @@ bool classifyPolyFamily(const std::vector<glm::vec2>& loop, const Work& work, Tr
 		const int n = static_cast<int>(hull.size());
 		const glm::vec2 a = glm::normalize(hull[static_cast<size_t>((i + n - 1) % n)] -
 										   hull[static_cast<size_t>(i)]);
-		const glm::vec2 b = glm::normalize(hull[static_cast<size_t>((i + 1) % n)] -
-										   hull[static_cast<size_t>(i)]);
+		const glm::vec2 b =
+			glm::normalize(hull[static_cast<size_t>((i + 1) % n)] - hull[static_cast<size_t>(i)]);
 		return glm::degrees(std::acos(std::clamp(glm::dot(a, b), -1.f, 1.f)));
 	};
 	const float scale = work.drawW / static_cast<float>(std::max(1, work.w));
@@ -2279,8 +2279,8 @@ void classifyIsland(const std::vector<uint8_t>& fg, const std::vector<glm::vec2>
 	}
 	std::vector<std::vector<glm::vec2>> useHoles = holes;
 	if (fillStyle >= 0) {
-		const bool ringHole = holes.size() == 1 &&
-							  shoelace(holes.front()) > 0.12f * shoelace(outer);
+		const bool ringHole =
+			holes.size() == 1 && shoelace(holes.front()) > 0.12f * shoelace(outer);
 		if (!ringHole) {
 			useHoles.clear();
 		}
@@ -2346,9 +2346,8 @@ void finishPlate(const std::vector<uint8_t>& fg, std::vector<std::vector<glm::ve
 	if (kept.empty()) {
 		return;
 	}
-	std::sort(kept.begin(), kept.end(), [](const auto& a, const auto& b) {
-		return shoelace(a) > shoelace(b);
-	});
+	std::sort(kept.begin(), kept.end(),
+			  [](const auto& a, const auto& b) { return shoelace(a) > shoelace(b); });
 
 	std::vector<char> assigned(kept.size(), 0);
 	for (size_t i = 0; i < kept.size(); ++i) {
@@ -2398,8 +2397,7 @@ std::vector<std::vector<glm::vec2>> plateContours(const TracePlate& plate) {
 	std::vector<std::vector<glm::vec2>> out;
 	for (const auto& shape : plate.shapes) {
 		auto c = shapeContours(shape);
-		out.insert(out.end(), std::make_move_iterator(c.begin()),
-				   std::make_move_iterator(c.end()));
+		out.insert(out.end(), std::make_move_iterator(c.begin()), std::make_move_iterator(c.end()));
 	}
 	return out;
 }
@@ -2632,14 +2630,10 @@ ecs::CPath circlePathMm(const glm::vec2& c, float r) {
 	const float k = r * kCircleK;
 	ecs::CPath path;
 	path.commands.push_back({Cmd::MoveTo, {c.x + r, c.y}, {}, {}});
-	path.commands.push_back(
-		{Cmd::CubicTo, {c.x, c.y + r}, {c.x + r, c.y + k}, {c.x + k, c.y + r}});
-	path.commands.push_back(
-		{Cmd::CubicTo, {c.x - r, c.y}, {c.x - k, c.y + r}, {c.x - r, c.y + k}});
-	path.commands.push_back(
-		{Cmd::CubicTo, {c.x, c.y - r}, {c.x - r, c.y - k}, {c.x - k, c.y - r}});
-	path.commands.push_back(
-		{Cmd::CubicTo, {c.x + r, c.y}, {c.x + k, c.y - r}, {c.x + r, c.y - k}});
+	path.commands.push_back({Cmd::CubicTo, {c.x, c.y + r}, {c.x + r, c.y + k}, {c.x + k, c.y + r}});
+	path.commands.push_back({Cmd::CubicTo, {c.x - r, c.y}, {c.x - k, c.y + r}, {c.x - r, c.y + k}});
+	path.commands.push_back({Cmd::CubicTo, {c.x, c.y - r}, {c.x - r, c.y - k}, {c.x - k, c.y - r}});
+	path.commands.push_back({Cmd::CubicTo, {c.x + r, c.y}, {c.x + k, c.y - r}, {c.x + r, c.y - k}});
 	path.commands.push_back({Cmd::Close, {}, {}, {}});
 	return path;
 }
@@ -2657,13 +2651,13 @@ ecs::CPath stadiumPathMm(const glm::vec2& c, float halfAlong, float r, float ang
 	path.commands.push_back({Cmd::LineTo, rot(-halfAlong, -r), {}, {}});
 	path.commands.push_back({Cmd::CubicTo, rot(-halfAlong - r, 0.f), rot(-halfAlong, -r - k),
 							 rot(-halfAlong - r - k, 0.f)});
-	path.commands.push_back({Cmd::CubicTo, rot(-halfAlong, r), rot(-halfAlong - r, k),
-							 rot(-halfAlong, r + k)});
+	path.commands.push_back(
+		{Cmd::CubicTo, rot(-halfAlong, r), rot(-halfAlong - r, k), rot(-halfAlong, r + k)});
 	path.commands.push_back({Cmd::LineTo, rot(halfAlong, r), {}, {}});
 	path.commands.push_back({Cmd::CubicTo, rot(halfAlong + r, 0.f), rot(halfAlong, r + k),
 							 rot(halfAlong + r + k, 0.f)});
-	path.commands.push_back({Cmd::CubicTo, rot(halfAlong, -r), rot(halfAlong + r, -k),
-							 rot(halfAlong, -r - k)});
+	path.commands.push_back(
+		{Cmd::CubicTo, rot(halfAlong, -r), rot(halfAlong + r, -k), rot(halfAlong, -r - k)});
 	path.commands.push_back({Cmd::Close, {}, {}, {}});
 	return path;
 }
@@ -2707,25 +2701,17 @@ ecs::CPath roundRectPathMm(const glm::vec2& mn, const glm::vec2& mx, float r) {
 	ecs::CPath path;
 	path.commands.push_back({Cmd::MoveTo, {mn.x + rad, mn.y}, {}, {}});
 	path.commands.push_back({Cmd::LineTo, {mx.x - rad, mn.y}, {}, {}});
-	path.commands.push_back({Cmd::CubicTo,
-							 {mx.x, mn.y + rad},
-							 {mx.x - rad + k, mn.y},
-							 {mx.x, mn.y + rad - k}});
+	path.commands.push_back(
+		{Cmd::CubicTo, {mx.x, mn.y + rad}, {mx.x - rad + k, mn.y}, {mx.x, mn.y + rad - k}});
 	path.commands.push_back({Cmd::LineTo, {mx.x, mx.y - rad}, {}, {}});
-	path.commands.push_back({Cmd::CubicTo,
-							 {mx.x - rad, mx.y},
-							 {mx.x, mx.y - rad + k},
-							 {mx.x - rad + k, mx.y}});
+	path.commands.push_back(
+		{Cmd::CubicTo, {mx.x - rad, mx.y}, {mx.x, mx.y - rad + k}, {mx.x - rad + k, mx.y}});
 	path.commands.push_back({Cmd::LineTo, {mn.x + rad, mx.y}, {}, {}});
-	path.commands.push_back({Cmd::CubicTo,
-							 {mn.x, mx.y - rad},
-							 {mn.x + rad - k, mx.y},
-							 {mn.x, mx.y - rad + k}});
+	path.commands.push_back(
+		{Cmd::CubicTo, {mn.x, mx.y - rad}, {mn.x + rad - k, mx.y}, {mn.x, mx.y - rad + k}});
 	path.commands.push_back({Cmd::LineTo, {mn.x, mn.y + rad}, {}, {}});
-	path.commands.push_back({Cmd::CubicTo,
-							 {mn.x + rad, mn.y},
-							 {mn.x, mn.y + rad - k},
-							 {mn.x + rad - k, mn.y}});
+	path.commands.push_back(
+		{Cmd::CubicTo, {mn.x + rad, mn.y}, {mn.x, mn.y + rad - k}, {mn.x + rad - k, mn.y}});
 	path.commands.push_back({Cmd::Close, {}, {}, {}});
 	return path;
 }
@@ -2762,8 +2748,7 @@ float estimateCornerRadius(const std::vector<glm::vec2>& pts, const glm::vec2& m
 	if (n < 1) {
 		return 0.f;
 	}
-	return std::clamp(acc / static_cast<float>(n), 0.f,
-					  0.5f * std::min(mx.x - mn.x, mx.y - mn.y));
+	return std::clamp(acc / static_cast<float>(n), 0.f, 0.5f * std::min(mx.x - mn.x, mx.y - mn.y));
 }
 
 void squareBounds(glm::vec2& mn, glm::vec2& mx) {
@@ -2957,8 +2942,9 @@ void unionPrimitiveInto(TraceShape& under, const TraceShape& extra) {
 	std::vector<uint8_t> fg(static_cast<size_t>(gw * gh), 0);
 	for (int y = 0; y < gh; ++y) {
 		for (int x = 0; x < gw; ++x) {
-			const glm::vec2 q{mn.x + (static_cast<float>(x) + 0.5f) * spanX / static_cast<float>(gw),
-							  mn.y + (static_cast<float>(y) + 0.5f) * spanY / static_cast<float>(gh)};
+			const glm::vec2 q{
+				mn.x + (static_cast<float>(x) + 0.5f) * spanX / static_cast<float>(gw),
+				mn.y + (static_cast<float>(y) + 0.5f) * spanY / static_cast<float>(gh)};
 			if (shapeContainsMm(under, q) || shapeContainsMm(extra, q)) {
 				fg[static_cast<size_t>(y * gw + x)] = 1;
 			}
@@ -2979,9 +2965,8 @@ void unionPrimitiveInto(TraceShape& under, const TraceShape& extra) {
 	if (rings.empty()) {
 		return;
 	}
-	std::sort(rings.begin(), rings.end(), [](const auto& a, const auto& b) {
-		return shoelace(a) > shoelace(b);
-	});
+	std::sort(rings.begin(), rings.end(),
+			  [](const auto& a, const auto& b) { return shoelace(a) > shoelace(b); });
 	if (rings.size() == 1) {
 		glm::vec2 c;
 		float r = 0.f;
@@ -3240,8 +3225,7 @@ void retargetCutsWithPrimitive(TraceStack& stack, int plate, int shape, float co
 		return;
 	}
 	const TracePlate& taggedPlate = stack.plates[static_cast<size_t>(plate)];
-	if (taggedPlate.isField || shape < 0 ||
-		shape >= static_cast<int>(taggedPlate.shapes.size())) {
+	if (taggedPlate.isField || shape < 0 || shape >= static_cast<int>(taggedPlate.shapes.size())) {
 		return;
 	}
 	const TraceShape tagged = taggedPlate.shapes[static_cast<size_t>(shape)];
@@ -3279,11 +3263,10 @@ void retargetCutsWithPrimitive(TraceStack& stack, int plate, int shape, float co
 void stampShapeOnWork(const TraceShape& shape, const Work& img, std::vector<uint8_t>& mask) {
 	if (shape.kind == ShapeKind::Ellipse && shape.radius > 0.f) {
 		const glm::vec2 c = img.toPx(shape.center.x, shape.center.y);
-		const float rx = shape.radius * (static_cast<float>(std::max(1, img.w - 1)) /
-										 std::max(1e-6f, img.drawW));
-		const float ry =
-			(shape.radius2 > 0.f ? shape.radius2 : shape.radius) *
-			(static_cast<float>(std::max(1, img.w - 1)) / std::max(1e-6f, img.drawW));
+		const float rx = shape.radius *
+						 (static_cast<float>(std::max(1, img.w - 1)) / std::max(1e-6f, img.drawW));
+		const float ry = (shape.radius2 > 0.f ? shape.radius2 : shape.radius) *
+						 (static_cast<float>(std::max(1, img.w - 1)) / std::max(1e-6f, img.drawW));
 		const int x0 = std::max(0, static_cast<int>(c.x - rx - 1.f));
 		const int y0 = std::max(0, static_cast<int>(c.y - ry - 1.f));
 		const int x1 = std::min(img.w, static_cast<int>(c.x + rx + 2.f));
@@ -3338,8 +3321,9 @@ void stampShapeOnWork(const TraceShape& shape, const Work& img, std::vector<uint
 	const bool evenOdd = shape.evenOdd != 0;
 	for (int y = 0; y < img.h; ++y) {
 		for (int x = 0; x < img.w; ++x) {
-			if (pointInContours(img.toMm(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f),
-								contours, evenOdd)) {
+			if (pointInContours(
+					img.toMm(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f), contours,
+					evenOdd)) {
 				mask[static_cast<size_t>(y * img.w + x)] = 1;
 			}
 		}
@@ -3436,8 +3420,7 @@ int runStackWork(Work img, TraceSettings s, TraceStack& stack, Progress* progres
 	auto splice = [&]() {
 		TraceStack fresh = std::move(stack);
 		stack.plates = std::move(kept.plates);
-		stack.plates.insert(stack.plates.end(),
-							std::make_move_iterator(fresh.plates.begin()),
+		stack.plates.insert(stack.plates.end(), std::make_move_iterator(fresh.plates.begin()),
 							std::make_move_iterator(fresh.plates.end()));
 		reassignZ(stack);
 		return static_cast<int>(stack.plates.size());
@@ -3554,13 +3537,14 @@ int runStackWork(Work img, TraceSettings s, TraceStack& stack, Progress* progres
 	for (int lab : live) {
 		std::vector<uint8_t> fg(static_cast<size_t>(img.w * img.h), 0);
 		const std::vector<uint8_t>* tagged = nullptr;
-		if (lab < static_cast<int>(lockedUnder.size()) && !lockedUnder[static_cast<size_t>(lab)].empty()) {
+		if (lab < static_cast<int>(lockedUnder.size()) &&
+			!lockedUnder[static_cast<size_t>(lab)].empty()) {
 			tagged = &lockedUnder[static_cast<size_t>(lab)];
 		}
 		for (size_t p = 0; p < fg.size(); ++p) {
 			const int v = labels[p];
-			if (v == lab || (s.completeUnder && v < nLab &&
-							 under[static_cast<size_t>(lab * nLab + v)] != 0) ||
+			if (v == lab ||
+				(s.completeUnder && v < nLab && under[static_cast<size_t>(lab * nLab + v)] != 0) ||
 				(tagged && (*tagged)[p] != 0)) {
 				fg[p] = 1;
 			}
@@ -3901,10 +3885,10 @@ bool applyShapeKind(TraceStack& stack, int plate, int shape, ShapeKind kind, flo
 		}
 		const glm::vec2 span = mx - mn;
 		const bool horiz = span.x >= span.y;
-		const glm::vec2 a = horiz ? glm::vec2{mn.x, 0.5f * (mn.y + mx.y)}
-								  : glm::vec2{0.5f * (mn.x + mx.x), mn.y};
-		const glm::vec2 b = horiz ? glm::vec2{mx.x, 0.5f * (mn.y + mx.y)}
-								  : glm::vec2{0.5f * (mn.x + mx.x), mx.y};
+		const glm::vec2 a =
+			horiz ? glm::vec2{mn.x, 0.5f * (mn.y + mx.y)} : glm::vec2{0.5f * (mn.x + mx.x), mn.y};
+		const glm::vec2 b =
+			horiz ? glm::vec2{mx.x, 0.5f * (mn.y + mx.y)} : glm::vec2{0.5f * (mn.x + mx.x), mx.y};
 		mark.kind = ShapeKind::Line;
 		mark.stroked = 1;
 		mark.evenOdd = 0;
