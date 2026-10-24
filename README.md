@@ -1,5 +1,7 @@
 # rigTrace
 
+![preview](examples/trace/img/preview.png)
+
 First-party raster-to-path library. CODE ONLY. Default outline is Potrace
 (via **rigPlotFinders**, GPL). Classify to primitives is opt-in.
 
