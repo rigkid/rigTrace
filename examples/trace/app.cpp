@@ -175,7 +175,8 @@ void TraceApp::setup() {
 	spdlog::info("trace - plates {}", n);
 
 	if (auto* ui = m_engine->getUiManager()) {
-		if (auto* wm = ui->getWindowManager()) {
+		auto* mui = dynamic_cast<rigkit::Mui*>(ui);
+		if (auto* wm = mui ? mui->getWindowManager() : nullptr) {
 			wm->createWindow<TraceWindow>(this);
 			wm->showWindow("Trace");
 		}
