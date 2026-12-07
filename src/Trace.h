@@ -10,12 +10,15 @@
 #include "TraceSettings.h"
 #include "TraceStack.h"
 
+#include <entt/entt.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace rigkit {
 class Progress;
+class MEcs;
 namespace trace {
 
 /**
@@ -85,6 +88,17 @@ int runStack(const rig::pixel::Raster& src, const TraceSettings& settings, Trace
  * @details One path per shape. Same-ink shapes stay consecutive.
  */
 int flattenStack(const TraceStack& stack, ecs::CPaths& out);
+
+/**
+ * @brief Mirror included plates into `CPlotLayer` + `CPaths` entities for scene bake.
+ * @details Destroys any entities already listed in @p outLayers, then rebuilds one
+ * entity per included plate. Paths are translated by @p originShift (typically
+ * `{-drawX, -drawY}` so a `VectorSceneRenderer` bake spans `0..drawW` / `0..drawH`).
+ * When @p skipField is true, field plates are omitted (preview-over-source mode).
+ * @return Number of layer entities created.
+ */
+int buildPreviewScene(MEcs& ecs, std::vector<entt::entity>& outLayers, const TraceStack& stack,
+					  const glm::vec2& originShift, bool skipField = false);
 
 /**
  * @brief Trace a colour raster to classified `CPaths` (flattened stack).

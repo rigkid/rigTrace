@@ -1,9 +1,11 @@
 #include "Trace.h"
 
-#include "core/util/Progress.h"
+#include "CPlotLayer.h"
 #include "PathFitOps.h"
 #include "PathFlatten.h"
 #include "Potrace.h"
+#include "core/util/Progress.h"
+#include "ecs/MEcs.h"
 
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -1567,7 +1569,7 @@ ecs::CPath arcPathMm(const glm::vec2& c, float rx, float ry, float startDeg, flo
 }
 
 ecs::CPath offsetBandPath(const ecs::CPath& center, float halfW) {
-	const auto pts = plot::flattenPath(center, 0.35f);
+	const auto pts = path::flattenPath(center, 0.35f);
 	if (pts.size() < 2 || halfW < 1e-3f) {
 		return {};
 	}
@@ -2490,7 +2492,7 @@ bool pointInPoly(const glm::vec2& p, const std::vector<glm::vec2>& poly) {
 }
 
 std::vector<std::vector<glm::vec2>> shapeContours(const TraceShape& shape) {
-	return plot::flattenPathContours(shape.path, 0.35f);
+	return path::flattenPathContours(shape.path, 0.35f);
 }
 
 std::vector<std::vector<glm::vec2>> plateContours(const TracePlate& plate) {
@@ -3410,7 +3412,7 @@ void outlinePlatePotrace(const std::vector<uint8_t>& fg, const TraceSettings& s,
 		if (path.empty()) {
 			continue;
 		}
-		auto contours = plot::flattenPathContours(path, 0.35f);
+		auto contours = path::flattenPathContours(path, 0.35f);
 		if (contours.empty() || contours.front().size() < 3) {
 			continue;
 		}
@@ -3610,7 +3612,7 @@ void retargetCut(TraceShape& other, const TraceShape& tagged, float tol) {
 	float bestA = -1.f;
 	std::vector<std::vector<glm::vec2>> flat(subs.size());
 	for (int i = 0; i < static_cast<int>(subs.size()); ++i) {
-		flat[static_cast<size_t>(i)] = plot::flattenPath(subs[static_cast<size_t>(i)], 0.35f);
+		flat[static_cast<size_t>(i)] = path::flattenPath(subs[static_cast<size_t>(i)], 0.35f);
 		const float a = shoelace(flat[static_cast<size_t>(i)]);
 		if (a > bestA) {
 			bestA = a;
@@ -4067,6 +4069,84 @@ int flattenStack(const TraceStack& stack, ecs::CPaths& out) {
 		}
 	}
 	return static_cast<int>(out.paths.size());
+}
+
+namespace {
+
+ecs::CPath translatePath(const ecs::CPath& src, const glm::vec2& delta) {
+	if (delta.x == 0.f && delta.y == 0.f) {
+		return src;
+	}
+	ecs::CPath out = src;
+	for (auto& cmd : out.commands) {
+		switch (cmd.type) {
+		case ecs::CPath::Cmd::MoveTo:
+		case ecs::CPath::Cmd::LineTo:
+		case ecs::CPath::Cmd::ArcTo:
+			cmd.p += delta;
+			break;
+		case ecs::CPath::Cmd::QuadTo:
+			cmd.p += delta;
+			cmd.c1 += delta;
+			break;
+		case ecs::CPath::Cmd::CubicTo:
+			cmd.p += delta;
+			cmd.c1 += delta;
+			cmd.c2 += delta;
+			break;
+		case ecs::CPath::Cmd::Close:
+			break;
+		}
+	}
+	return out;
+}
+
+} // namespace
+
+int buildPreviewScene(MEcs& ecs, std::vector<entt::entity>& outLayers, const TraceStack& stack,
+					  const glm::vec2& originShift, bool skipField) {
+	for (entt::entity e : outLayers) {
+		ecs.destroyEntity(e);
+	}
+	outLayers.clear();
+	outLayers.reserve(stack.plates.size());
+	for (const auto& plate : stack.plates) {
+		if (!plate.included || (skipField && plate.isField)) {
+			continue;
+		}
+		ecs::CPaths bag;
+		bag.paths.reserve(plate.shapes.size());
+		bag.pathColors.reserve(plate.shapes.size());
+		bag.pathFilled.reserve(plate.shapes.size());
+		bag.pathStroked.reserve(plate.shapes.size());
+		bag.pathStrokeColors.reserve(plate.shapes.size());
+		bag.pathStrokeWidths.reserve(plate.shapes.size());
+		bag.pathFillRule.reserve(plate.shapes.size());
+		for (const auto& shape : plate.shapes) {
+			if (shape.path.empty()) {
+				continue;
+			}
+			bag.paths.push_back(translatePath(shape.path, originShift));
+			bag.pathColors.push_back(plate.color);
+			bag.pathFilled.push_back(shape.stroked ? 0u : 1u);
+			bag.pathStroked.push_back(shape.stroked ? 1u : 0u);
+			bag.pathStrokeColors.push_back(plate.color);
+			bag.pathStrokeWidths.push_back(shape.stroked ? std::max(0.35f, shape.strokeWidth)
+														 : 0.f);
+			bag.pathFillRule.push_back(shape.evenOdd ? 1u : 0u);
+		}
+		if (bag.paths.empty()) {
+			continue;
+		}
+		const entt::entity e = ecs.createEntity("trace-plate");
+		ecs::CPlotLayer layer;
+		layer.visible = true;
+		layer.color = plate.color;
+		ecs.addComponent<ecs::CPlotLayer>(e, layer);
+		ecs.addComponent<ecs::CPaths>(e, std::move(bag));
+		outLayers.push_back(e);
+	}
+	return static_cast<int>(outLayers.size());
 }
 
 void fitSelectionMask(std::vector<uint8_t>& fg, int w, int h, int fitPx) {

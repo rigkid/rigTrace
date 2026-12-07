@@ -21,6 +21,11 @@
       "name": "rigPlotFinders",
       "url": "https://github.com/rigkid/rigPlotFinders.git",
       "ref": "main"
+    },
+    {
+      "name": "rigVectorEditor",
+      "url": "https://github.com/rigkid/rigVectorEditor.git",
+      "ref": "main"
     }
   ],
   "include_paths": [
