@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include "rendering/U_gladGlfw.h"
 #include "core/RigKitEngine.h"
 #include "core/pack/MPack.h"
 #include "packs/rigComponent/src/rigComponent.h"
@@ -7,14 +8,13 @@
 #include "packs/rigImGui/src/MWindow.h"
 #include "packs/rigImGui/src/Mui.h"
 #include "packs/rigImGui/src/rigImGui.h"
-#include "packs/rigPlotFinders/src/rigPlotFinders.h"
+#include "packs/rigPotrace/src/rigPotrace.h"
 #include "packs/rigTrace/src/Trace.h"
 #include "packs/rigTrace/src/rigTrace.h"
-#include "rendering/U_gladGlfw.h"
 
+#include <imgui.h>
 #include <algorithm>
 #include <cstdlib>
-#include <imgui.h>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <vector>
@@ -88,7 +88,7 @@ class TraceWindow : public rigkit::ImGuiPanel {
   public:
 	explicit TraceWindow(TraceApp* app)
 		: ImGuiPanel("Trace", ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking |
-							   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar),
+								  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar),
 		  m_app(app) {}
 
 	void render() override {
@@ -116,9 +116,8 @@ class TraceWindow : public rigkit::ImGuiPanel {
 		ImGui::Text("plates %d", static_cast<int>(stack.plates.size()));
 		for (int i = 0; i < static_cast<int>(stack.plates.size()); ++i) {
 			const auto& plate = stack.plates[static_cast<size_t>(i)];
-			ImGui::Text("  %s  z=%d  shapes=%d  %s",
-						rigkit::trace::plateInkName(plate).c_str(), plate.z,
-						static_cast<int>(plate.shapes.size()),
+			ImGui::Text("  %s  z=%d  shapes=%d  %s", rigkit::trace::plateInkName(plate).c_str(),
+						plate.z, static_cast<int>(plate.shapes.size()),
 						plate.isField ? "field" : "marks");
 			for (const auto& shape : plate.shapes) {
 				ImGui::Text("    %s", rigkit::trace::shapeKindName(shape.kind));
@@ -160,7 +159,7 @@ void TraceApp::setup() {
 		return;
 	}
 	packs->registerPack<rigkit::rigComponent>();
-	packs->registerPack<rigkit::rigPlotFinders>();
+	packs->registerPack<rigkit::rigPotrace>();
 	packs->registerPack<rigkit::rigTrace>();
 	packs->registerPack<rigkit::rigImGui>();
 	packs->initAll();

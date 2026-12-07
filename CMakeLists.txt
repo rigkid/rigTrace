@@ -1,7 +1,7 @@
 file(READ "${CMAKE_CURRENT_LIST_DIR}/pack.json" PACK_JSON)
 string(JSON PACK_NAME GET "${PACK_JSON}" name)
 
-foreach(_dep IN ITEMS rigPlotComponent rigImage rigPlotFinders rigVectorEditor)
+foreach(_dep IN ITEMS rigPlotComponent rigImage rigPotrace rigVectorEditor)
 	if(NOT TARGET ${_dep})
 		if(DEFINED RIGKIT_ROOT AND NOT RIGKIT_ROOT STREQUAL "")
 			set(_dir "${RIGKIT_ROOT}/packs/${_dep}")
@@ -23,7 +23,7 @@ add_library(${PACK_NAME} STATIC
 	src/TraceStack.h
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit)
-foreach(_dep IN ITEMS rigPlotComponent rigImage rigPlotFinders rigVectorEditor)
+foreach(_dep IN ITEMS rigPlotComponent rigImage rigPotrace rigVectorEditor)
 	if(TARGET ${_dep})
 		target_link_libraries(${PACK_NAME} PUBLIC ${_dep})
 	endif()

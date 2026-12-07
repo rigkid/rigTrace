@@ -1,11 +1,11 @@
 #include "Trace.h"
 
+#include "core/util/Progress.h"
+#include "ecs/MEcs.h"
 #include "CPlotLayer.h"
 #include "PathFitOps.h"
 #include "PathFlatten.h"
 #include "Potrace.h"
-#include "core/util/Progress.h"
-#include "ecs/MEcs.h"
 
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -3396,7 +3396,7 @@ void outlinePlatePotrace(const std::vector<uint8_t>& fg, const TraceSettings& s,
 	ps.curveResolution = s.curveResolution;
 
 	ecs::CPaths bag;
-	finders::runPotrace(wr, ps, bag);
+	potrace::runPotrace(wr, ps, bag);
 	if (bag.paths.empty()) {
 		return;
 	}

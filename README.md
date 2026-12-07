@@ -3,7 +3,7 @@
 ![preview](examples/trace/img/preview.png)
 
 First-party raster-to-path library. CODE ONLY. Default outline is Potrace
-(via **rigPlotFinders**, GPL). Classify to primitives is opt-in.
+(via **rigPotrace**, GPL). Classify to primitives is opt-in.
 
 A plate is one ink. Each island is a Path unless `classifyShapes` is on.
 Classified kinds follow RigWorks `rig.geometry.*` (Line, Rect + cornerRadius,
