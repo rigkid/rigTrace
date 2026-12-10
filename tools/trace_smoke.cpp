@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -350,6 +352,293 @@ int main(int argc, char** argv) {
 		}
 		if (!circ.paths.empty() && circ.isFilled(0) && circ.isStroked(0)) {
 			std::fprintf(stderr, "trace_smoke: fill plate was also stroked\n");
+			return 1;
+		}
+	}
+
+	{
+		// Default (unclassified) square: 4 LineTo vertices, 0 cubics, equal sides, right angle.
+		auto square = makeRgba(64, 64, 255, 255, 255);
+		fillRect(square, 12, 12, 52, 52, 0, 0, 0);
+		rigkit::trace::TraceSettings ts;
+		ts.hueDetect = false;
+		ts.inkCount = 2;
+		ts.posterizeLevels = 2;
+		ts.keepBackground = false;
+		ts.dropBackground = true;
+		rigkit::ecs::CPaths traced;
+		const int n = rigkit::trace::run(square, ts, traced, 0.f, 0.f, 64.f, 64.f);
+		int lines = 0;
+		int cubics = 0;
+		std::vector<glm::vec2> verts;
+		for (const auto& path : traced.paths) {
+			for (const auto& c : path.commands) {
+				if (c.type == rigkit::ecs::CPath::Cmd::LineTo) {
+					++lines;
+				} else if (c.type == rigkit::ecs::CPath::Cmd::CubicTo) {
+					++cubics;
+				}
+				if (c.type == rigkit::ecs::CPath::Cmd::MoveTo ||
+					c.type == rigkit::ecs::CPath::Cmd::LineTo) {
+					verts.push_back(c.p);
+				}
+			}
+			break;
+		}
+		std::printf("square (unclassified): paths=%d lines=%d cubics=%d verts=%d\n", n, lines,
+					cubics, static_cast<int>(verts.size()));
+		if (n <= 0 || cubics != 0 || verts.size() < 4) {
+			std::fprintf(stderr,
+						 "trace_smoke: square was not LineTos (paths=%d lines=%d cubics=%d)\n", n,
+						 lines, cubics);
+			return 1;
+		}
+		if (glm::length(verts.back() - verts.front()) < 1e-3f) {
+			verts.pop_back();
+		}
+		// Potrace corner segments emit edge midpoints between corners; strip collinear
+		// midpoints so the geometric corner check tests the actual polygon corners.
+		std::vector<glm::vec2> corners;
+		for (size_t i = 0; i < verts.size(); ++i) {
+			const glm::vec2& prev = verts[(i + verts.size() - 1) % verts.size()];
+			const glm::vec2& cur = verts[i];
+			const glm::vec2& next = verts[(i + 1) % verts.size()];
+			const glm::vec2 a = cur - prev;
+			const glm::vec2 b = next - cur;
+			const float la = glm::length(a);
+			const float lb = glm::length(b);
+			if (la < 1e-4f || lb < 1e-4f) {
+				continue;
+			}
+			const float cross = std::abs(a.x * b.y - a.y * b.x) / (la * lb);
+			if (cross > 1e-2f) {
+				corners.push_back(cur);
+			}
+		}
+		if (corners.size() != 4) {
+			std::fprintf(stderr, "trace_smoke: square corner count %d (want 4)\n",
+						 static_cast<int>(corners.size()));
+			return 1;
+		}
+		const float s0 = glm::length(corners[1] - corners[0]);
+		const float s1 = glm::length(corners[2] - corners[1]);
+		if (s0 < 1.f || std::abs(s0 - s1) / s0 > 0.08f) {
+			std::fprintf(stderr, "trace_smoke: sides not equal (%.2f vs %.2f)\n", s0, s1);
+			return 1;
+		}
+		const glm::vec2 e0 = glm::normalize(corners[1] - corners[0]);
+		const glm::vec2 e1 = glm::normalize(corners[2] - corners[1]);
+		if (std::abs(glm::dot(e0, e1)) > 0.12f) {
+			std::fprintf(stderr, "trace_smoke: corner not square (dot=%.3f)\n", glm::dot(e0, e1));
+			return 1;
+		}
+	}
+
+	{
+		// Default panel path: hue bins + greys then merge down to inkCount.
+		// Six flat inks, one merge (white into a neighbour) - not yellow into green.
+		auto swatch = makeRgba(48, 48, 255, 255, 255);
+		const std::uint8_t inks[][3] = {{220, 40, 40},	{40, 180, 60}, {40, 80, 210},
+										{240, 220, 40}, {20, 20, 20},  {240, 240, 240}};
+		for (int y = 0; y < 48; ++y) {
+			for (int x = 0; x < 48; ++x) {
+				const int band = (x / 8) % 6;
+				put(swatch, x, y, inks[band][0], inks[band][1], inks[band][2]);
+			}
+		}
+		rigkit::trace::TraceSettings hueTs;
+		hueTs.hueDetect = true;
+		hueTs.inkCount = 5;
+		hueTs.hueBins = 4;
+		hueTs.posterizeLevels = 4;
+		hueTs.keepBackground = true;
+		hueTs.dropBackground = false;
+		rigkit::trace::TraceStack hueStack;
+		const int hn = rigkit::trace::runStack(swatch, hueTs, hueStack, 0.f, 0.f, 48.f, 48.f);
+		std::printf("hue merge: plates=%d field=%d\n", hn,
+					!hueStack.plates.empty() ? static_cast<int>(hueStack.plates.front().isField)
+											 : 0);
+		if (hn < 5 || hueStack.plates.size() < 5 || !hueStack.plates.front().isField) {
+			std::fprintf(stderr, "trace_smoke: hue merge kept %d plates (need Field + 4 inks)\n",
+						 hn);
+			return 1;
+		}
+
+		// Nested accents (blue field, green body, pink dots, black + yellow).
+		// Closest-pair RGB used to swallow the marks into green and drop the field.
+		auto fillDiskInt = [](rig::pixel::Raster& img, int cx, int cy, int rad, std::uint8_t r,
+							  std::uint8_t g, std::uint8_t b) {
+			const int r2 = rad * rad;
+			for (int y = cy - rad; y <= cy + rad; ++y) {
+				for (int x = cx - rad; x <= cx + rad; ++x) {
+					const int dx = x - cx;
+					const int dy = y - cy;
+					if (dx * dx + dy * dy <= r2) {
+						put(img, x, y, r, g, b);
+					}
+				}
+			}
+		};
+		auto pad = makeRgba(160, 120, 70, 90, 200);
+		fillDiskInt(pad, 52, 60, 34, 80, 190, 100);
+		fillDiskInt(pad, 108, 60, 34, 80, 190, 100);
+		fillRect(pad, 52, 26, 108, 94, 80, 190, 100);
+		fillDiskInt(pad, 36, 38, 7, 240, 170, 170);
+		fillDiskInt(pad, 124, 38, 7, 240, 170, 170);
+		fillDiskInt(pad, 36, 82, 7, 240, 170, 170);
+		fillDiskInt(pad, 124, 82, 7, 240, 170, 170);
+		fillDiskInt(pad, 64, 60, 8, 20, 20, 20);
+		fillRect(pad, 78, 54, 90, 66, 250, 220, 40);
+		fillRect(pad, 92, 54, 104, 66, 245, 245, 230);
+		fillDiskInt(pad, 114, 60, 8, 20, 20, 20);
+		rigkit::trace::TraceSettings padTs = hueTs;
+		padTs.hueBins = 5;
+		padTs.satFloor = 0.12f;
+		rigkit::trace::TraceStack padStack;
+		const int pn = rigkit::trace::runStack(pad, padTs, padStack, 0.f, 0.f, 160.f, 120.f);
+		int sawField = 0;
+		int sawGreen = 0;
+		int sawPink = 0;
+		int sawBlack = 0;
+		int sawYellow = 0;
+		for (const auto& plate : padStack.plates) {
+			if (plate.isField) {
+				++sawField;
+			}
+			const std::string name = rigkit::trace::plateInkName(plate);
+			if (name == "Green") {
+				++sawGreen;
+			} else if (name == "Red" || name == "Magenta") {
+				++sawPink;
+			} else if (name == "Black") {
+				++sawBlack;
+			} else if (name == "Yellow") {
+				++sawYellow;
+			}
+		}
+		std::printf("nested accents: plates=%d field=%d green=%d pink=%d black=%d yellow=%d\n", pn,
+					sawField, sawGreen, sawPink, sawBlack, sawYellow);
+		if (pn < 4 || !sawField || !sawGreen || !sawPink || (!sawBlack && !sawYellow)) {
+			std::fprintf(stderr,
+						 "trace_smoke: nested accents collapsed (plates=%d field=%d green=%d "
+						 "pink=%d black=%d yellow=%d)\n",
+						 pn, sawField, sawGreen, sawPink, sawBlack, sawYellow);
+			return 1;
+		}
+
+		// Bone + pink cap + five yellow dots. Select-colour outline, not a
+		// page-wide capsule and not yellow eaten by the body.
+		auto bone = makeRgba(160, 100, 70, 90, 200);
+		fillDiskInt(bone, 50, 50, 30, 90, 55, 35);
+		fillDiskInt(bone, 110, 50, 30, 90, 55, 35);
+		fillRect(bone, 50, 20, 110, 80, 90, 55, 35);
+		for (int y = 58; y < 82; ++y) {
+			for (int x = 20; x < 140; ++x) {
+				std::uint8_t* p = bone.rgba.data() + static_cast<size_t>((y * 160 + x) * 4);
+				if (p[0] == 90 && p[1] == 55 && p[2] == 35) {
+					p[0] = 230;
+					p[1] = 140;
+					p[2] = 170;
+				}
+			}
+		}
+		const int dots[5][2] = {{48, 36}, {70, 34}, {90, 34}, {110, 36}, {80, 48}};
+		for (const auto& d : dots) {
+			fillDiskInt(bone, d[0], d[1], 5, 250, 220, 40);
+		}
+		rigkit::trace::TraceSettings boneTs;
+		boneTs.hueDetect = true;
+		boneTs.inkCount = 5;
+		boneTs.satFloor = 0.14f;
+		boneTs.keepBackground = true;
+		boneTs.dropBackground = false;
+		boneTs.completeUnder = false;
+		rigkit::trace::TraceStack boneStack;
+		const int bn = rigkit::trace::runStack(bone, boneTs, boneStack, 0.f, 0.f, 160.f, 100.f);
+		int boneField = 0;
+		int boneYellowMoves = 0;
+		int bonePink = 0;
+		int boneBodyPath = 0;
+		int boneCapsule = 0;
+		for (const auto& plate : boneStack.plates) {
+			if (plate.isField) {
+				++boneField;
+				continue;
+			}
+			const std::string name = rigkit::trace::plateInkName(plate);
+			for (const auto& shape : plate.shapes) {
+				if (shape.kind == rigkit::trace::ShapeKind::Capsule) {
+					++boneCapsule;
+				}
+				if (name == "Yellow") {
+					for (const auto& c : shape.path.commands) {
+						if (c.type == rigkit::ecs::CPath::Cmd::MoveTo) {
+							++boneYellowMoves;
+						}
+					}
+				} else if (plate.color.r > 0.7f && plate.color.b > 0.45f && plate.color.g < 0.75f) {
+					++bonePink;
+				} else if (shape.kind == rigkit::trace::ShapeKind::Path) {
+					++boneBodyPath;
+				}
+			}
+		}
+		std::printf("bone: plates=%d field=%d yellowMoves=%d pink=%d bodyPath=%d capsule=%d\n", bn,
+					boneField, boneYellowMoves, bonePink, boneBodyPath, boneCapsule);
+		if (bn < 4 || !boneField || boneYellowMoves < 5 || !bonePink || !boneBodyPath ||
+			boneCapsule > 0) {
+			std::fprintf(stderr,
+						 "trace_smoke: bone outline failed (plates=%d field=%d yellowMoves=%d "
+						 "pink=%d bodyPath=%d capsule=%d)\n",
+						 bn, boneField, boneYellowMoves, bonePink, boneBodyPath, boneCapsule);
+			return 1;
+		}
+		int yellowIdx = -1;
+		glm::vec4 yellowCol{};
+		for (int i = 0; i < static_cast<int>(boneStack.plates.size()); ++i) {
+			const auto& plate = boneStack.plates[static_cast<size_t>(i)];
+			if (!plate.isField && rigkit::trace::plateInkName(plate) == "Yellow") {
+				yellowIdx = i;
+				yellowCol = plate.color;
+				break;
+			}
+		}
+		if (yellowIdx < 0) {
+			std::fprintf(stderr, "trace_smoke: bone lock needs a Yellow plate\n");
+			return 1;
+		}
+		boneStack.plates[static_cast<size_t>(yellowIdx)].included = false;
+		boneStack.plates[static_cast<size_t>(yellowIdx)].locked = true;
+		boneTs.inkCount = 4;
+		boneTs.satFloor = 0.22f;
+		rigkit::trace::TraceStack lockedStack;
+		const int ln = rigkit::trace::runStack(bone, boneTs, lockedStack, 0.f, 0.f, 160.f, 100.f,
+											   nullptr, &boneStack);
+		int lockedYellow = 0;
+		int unlockedYellow = 0;
+		for (const auto& plate : lockedStack.plates) {
+			const bool sameCol = std::abs(plate.color.r - yellowCol.r) < 0.02f &&
+								 std::abs(plate.color.g - yellowCol.g) < 0.02f &&
+								 std::abs(plate.color.b - yellowCol.b) < 0.02f;
+			const bool yellow =
+				!plate.isField && (rigkit::trace::plateInkName(plate) == "Yellow" || sameCol);
+			if (plate.locked && !plate.included) {
+				if (!sameCol) {
+					std::fprintf(stderr, "trace_smoke: locked plate colour changed\n");
+					return 1;
+				}
+				++lockedYellow;
+			} else if (yellow) {
+				++unlockedYellow;
+			}
+		}
+		std::printf("bone lock: plates=%d locked=%d unlockedYellow=%d\n", ln, lockedYellow,
+					unlockedYellow);
+		if (ln < 2 || lockedYellow != 1 || unlockedYellow != 0) {
+			std::fprintf(stderr,
+						 "trace_smoke: locked-off yellow retune failed (plates=%d locked=%d "
+						 "unlockedYellow=%d)\n",
+						 ln, lockedYellow, unlockedYellow);
 			return 1;
 		}
 	}
