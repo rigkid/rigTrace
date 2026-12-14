@@ -17,9 +17,14 @@ endforeach()
 add_library(${PACK_NAME} STATIC
 	src/rigTrace.cpp
 	src/rigTrace.h
-	src/Trace.cpp
 	src/Trace.h
+	src/TraceClassify.cpp
+	src/TraceContour.cpp
+	src/TraceEdit.cpp
+	src/TraceInternal.h
+	src/TraceQuantize.cpp
 	src/TraceSettings.h
+	src/TraceStack.cpp
 	src/TraceStack.h
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit)
