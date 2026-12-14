@@ -8,8 +8,8 @@
 #include <cstdint>
 #include <vector>
 
-#include "CPath.h"
 #include <glm/glm.hpp>
+#include "CPath.h"
 
 namespace rigkit {
 namespace trace {
