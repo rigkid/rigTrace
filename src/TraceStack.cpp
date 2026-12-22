@@ -667,7 +667,7 @@ int buildPreviewScene(MEcs& ecs, std::vector<entt::entity>& outLayers, const Tra
 	return static_cast<int>(outLayers.size());
 }
 
-int runStack(const rig::pixel::Raster& src, const TraceSettings& settings, TraceStack& out,
+int runStack(const rigkit::pixel::Raster& src, const TraceSettings& settings, TraceStack& out,
 			 float drawX, float drawY, float drawW, float drawH, Progress* progress,
 			 const TraceStack* reserved) {
 	if (progress) {
@@ -684,7 +684,7 @@ int runStack(const rig::pixel::Raster& src, const TraceSettings& settings, Trace
 	return n;
 }
 
-int run(const rig::pixel::Raster& src, const TraceSettings& settings, ecs::CPaths& out, float drawX,
+int run(const rigkit::pixel::Raster& src, const TraceSettings& settings, ecs::CPaths& out, float drawX,
 		float drawY, float drawW, float drawH, Progress* progress) {
 	TraceStack stack;
 	runStack(src, settings, stack, drawX, drawY, drawW, drawH, progress);
@@ -693,7 +693,7 @@ int run(const rig::pixel::Raster& src, const TraceSettings& settings, ecs::CPath
 
 int runGrey(const ecs::CWorkingRaster& src, const TraceSettings& settings, ecs::CPaths& out,
 			Progress* progress) {
-	rig::pixel::Raster rgba;
+	rigkit::pixel::Raster rgba;
 	rgba.width = src.w;
 	rgba.height = src.h;
 	rgba.rgba.assign(static_cast<size_t>(std::max(0, src.w * src.h) * 4), 255);

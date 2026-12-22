@@ -52,7 +52,7 @@ glm::vec3 rgbToLab(float r, float g, float b) {
 
 namespace detail {
 
-Work makeWork(const rig::pixel::Raster& src, float drawX, float drawY, float drawW, float drawH,
+Work makeWork(const rigkit::pixel::Raster& src, float drawX, float drawY, float drawW, float drawH,
 			  int workDim, Progress* progress) {
 	Work out;
 	out.drawX = drawX;
@@ -758,7 +758,7 @@ bool labelEnclosed(const std::vector<uint8_t>& labels, int w, int h, int inner, 
 
 } // namespace detail
 
-int sampleInks(const rig::pixel::Raster& src, const TraceSettings& settings, TraceSample& out,
+int sampleInks(const rigkit::pixel::Raster& src, const TraceSettings& settings, TraceSample& out,
 			   float drawX, float drawY, float drawW, float drawH) {
 	out = {};
 	if (src.width < 2 || src.height < 2) {

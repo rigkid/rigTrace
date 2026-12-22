@@ -21,8 +21,8 @@
 
 namespace {
 
-rig::pixel::Raster makeScene() {
-	rig::pixel::Raster img;
+rigkit::pixel::Raster makeScene() {
+	rigkit::pixel::Raster img;
 	img.width = 96;
 	img.height = 96;
 	img.rgba.assign(static_cast<size_t>(96 * 96 * 4), 255);

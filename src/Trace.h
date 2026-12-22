@@ -50,7 +50,7 @@ struct TraceSample {
  * @brief Cluster inks only (no Potrace). Work size follows `settings.workDim`.
  * @return Colour count. 0 if the raster is empty.
  */
-int sampleInks(const rig::pixel::Raster& src, const TraceSettings& settings, TraceSample& out,
+int sampleInks(const rigkit::pixel::Raster& src, const TraceSettings& settings, TraceSample& out,
 			   float drawX = 0.f, float drawY = 0.f, float drawW = 0.f, float drawH = 0.f);
 
 /**
@@ -70,7 +70,7 @@ void fitSelectionMask(std::vector<uint8_t>& fg, int w, int h, int fitPx);
  * transparent seed).
  * @return false when the seed misses the raster or the region despeckles away.
  */
-bool wand(const rig::pixel::Raster& src, const TraceSettings& settings, float seedX, float seedY,
+bool wand(const rigkit::pixel::Raster& src, const TraceSettings& settings, float seedX, float seedY,
 		  float tolerance, TraceShape& outShape, glm::vec4& outColor, float drawX = 0.f,
 		  float drawY = 0.f, float drawW = 0.f, float drawH = 0.f);
 
@@ -79,7 +79,7 @@ bool wand(const rig::pixel::Raster& src, const TraceSettings& settings, float se
  * @param reserved Locked plates to keep. Unlocked plates are rebuilt. Null = full rebuild.
  * @return Plates written. 0 if cancelled via @p progress.
  */
-int runStack(const rig::pixel::Raster& src, const TraceSettings& settings, TraceStack& out,
+int runStack(const rigkit::pixel::Raster& src, const TraceSettings& settings, TraceStack& out,
 			 float drawX = 0.f, float drawY = 0.f, float drawW = 0.f, float drawH = 0.f,
 			 Progress* progress = nullptr, const TraceStack* reserved = nullptr);
 
@@ -103,7 +103,7 @@ int buildPreviewScene(MEcs& ecs, std::vector<entt::entity>& outLayers, const Tra
 /**
  * @brief Trace a colour raster to classified `CPaths` (flattened stack).
  */
-int run(const rig::pixel::Raster& src, const TraceSettings& settings, ecs::CPaths& out,
+int run(const rigkit::pixel::Raster& src, const TraceSettings& settings, ecs::CPaths& out,
 		float drawX = 0.f, float drawY = 0.f, float drawW = 0.f, float drawH = 0.f,
 		Progress* progress = nullptr);
 

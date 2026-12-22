@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <vector>
 
-namespace rig::pixel {
+namespace rigkit {
+namespace pixel {
 struct Raster;
-}
+} // namespace pixel
+} // namespace rigkit
 
 namespace rigkit {
 class Progress;
@@ -51,7 +53,7 @@ struct Work {
 };
 
 // TraceQuantize.cpp
-Work makeWork(const rig::pixel::Raster& src, float drawX, float drawY, float drawW, float drawH,
+Work makeWork(const rigkit::pixel::Raster& src, float drawX, float drawY, float drawW, float drawH,
 			  int workDim, Progress* progress);
 void boxBlur(Work& img, float radius);
 void kmeansRgb(const Work& img, int k, std::vector<uint8_t>& labels,

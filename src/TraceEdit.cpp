@@ -653,7 +653,7 @@ void fitSelectionMask(std::vector<uint8_t>& fg, int w, int h, int fitPx) {
 	detail::fitMask(fg, w, h, fitPx);
 }
 
-bool wand(const rig::pixel::Raster& src, const TraceSettings& settings, float seedX, float seedY,
+bool wand(const rigkit::pixel::Raster& src, const TraceSettings& settings, float seedX, float seedY,
 		  float tolerance, TraceShape& outShape, glm::vec4& outColor, float drawX, float drawY,
 		  float drawW, float drawH) {
 	outShape = {};

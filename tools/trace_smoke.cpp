@@ -18,8 +18,8 @@
 
 namespace {
 
-rig::pixel::Raster makeRgba(int w, int h, unsigned char r, unsigned char g, unsigned char b) {
-	rig::pixel::Raster img;
+rigkit::pixel::Raster makeRgba(int w, int h, unsigned char r, unsigned char g, unsigned char b) {
+	rigkit::pixel::Raster img;
 	img.width = w;
 	img.height = h;
 	img.rgba.assign(static_cast<size_t>(w * h * 4), 255);
@@ -33,7 +33,7 @@ rig::pixel::Raster makeRgba(int w, int h, unsigned char r, unsigned char g, unsi
 	return img;
 }
 
-void put(rig::pixel::Raster& img, int x, int y, unsigned char r, unsigned char g, unsigned char b) {
+void put(rigkit::pixel::Raster& img, int x, int y, unsigned char r, unsigned char g, unsigned char b) {
 	if (x < 0 || y < 0 || x >= img.width || y >= img.height) {
 		return;
 	}
@@ -44,7 +44,7 @@ void put(rig::pixel::Raster& img, int x, int y, unsigned char r, unsigned char g
 	p[3] = 255;
 }
 
-void fillRect(rig::pixel::Raster& img, int x0, int y0, int x1, int y1, unsigned char r,
+void fillRect(rigkit::pixel::Raster& img, int x0, int y0, int x1, int y1, unsigned char r,
 			  unsigned char g, unsigned char b) {
 	for (int y = y0; y < y1; ++y) {
 		for (int x = x0; x < x1; ++x) {
@@ -53,7 +53,7 @@ void fillRect(rig::pixel::Raster& img, int x0, int y0, int x1, int y1, unsigned 
 	}
 }
 
-void fillCircle(rig::pixel::Raster& img, float cx, float cy, float rad, unsigned char r,
+void fillCircle(rigkit::pixel::Raster& img, float cx, float cy, float rad, unsigned char r,
 				unsigned char g, unsigned char b) {
 	const int x0 = static_cast<int>(cx - rad - 1.f);
 	const int y0 = static_cast<int>(cy - rad - 1.f);
@@ -70,7 +70,7 @@ void fillCircle(rig::pixel::Raster& img, float cx, float cy, float rad, unsigned
 	}
 }
 
-void fillRoundRect(rig::pixel::Raster& img, float x0, float y0, float x1, float y1, float rad,
+void fillRoundRect(rigkit::pixel::Raster& img, float x0, float y0, float x1, float y1, float rad,
 				   unsigned char r, unsigned char g, unsigned char b) {
 	const float mnX = std::min(x0, x1);
 	const float mnY = std::min(y0, y1);
@@ -105,7 +105,7 @@ void fillRoundRect(rig::pixel::Raster& img, float x0, float y0, float x1, float 
 	}
 }
 
-void fillEllipse(rig::pixel::Raster& img, float cx, float cy, float rx, float ry, unsigned char r,
+void fillEllipse(rigkit::pixel::Raster& img, float cx, float cy, float rx, float ry, unsigned char r,
 				 unsigned char g, unsigned char b) {
 	const int x0 = static_cast<int>(cx - rx - 1.f);
 	const int y0 = static_cast<int>(cy - ry - 1.f);
@@ -221,7 +221,7 @@ bool plateMatchesPixel(const glm::vec4& plate, unsigned char r, unsigned char g,
 	return (dr * dr + dg * dg + db * db) < 70.f * 70.f;
 }
 
-float coverageAgree(const rig::pixel::Raster& img, const rigkit::trace::TraceStack& stack,
+float coverageAgree(const rigkit::pixel::Raster& img, const rigkit::trace::TraceStack& stack,
 					float drawW, float drawH) {
 	if (img.width < 1 || img.height < 1) {
 		return 0.f;
@@ -466,7 +466,7 @@ int main(int argc, char** argv) {
 
 		// Nested accents (blue field, green body, pink dots, black + yellow).
 		// Closest-pair RGB used to swallow the marks into green and drop the field.
-		auto fillDiskInt = [](rig::pixel::Raster& img, int cx, int cy, int rad, std::uint8_t r,
+		auto fillDiskInt = [](rigkit::pixel::Raster& img, int cx, int cy, int rad, std::uint8_t r,
 							  std::uint8_t g, std::uint8_t b) {
 			const int r2 = rad * rad;
 			for (int y = cy - rad; y <= cy + rad; ++y) {
@@ -1359,8 +1359,8 @@ int main(int argc, char** argv) {
 	}
 
 	if (argc > 1) {
-		rig::pixel::Raster src;
-		if (!rig::image::load(argv[1], src)) {
+		rigkit::pixel::Raster src;
+		if (!rigkit::image::load(argv[1], src)) {
 			std::fprintf(stderr, "trace_smoke: load failed %s\n", argv[1]);
 			return 1;
 		}
