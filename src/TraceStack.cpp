@@ -611,8 +611,9 @@ int flattenStack(const TraceStack& stack, ecs::CPaths& out) {
 			out.paths.push_back(shape.path);
 			out.pathFilled.resize(static_cast<size_t>(idx) + 1, shape.stroked ? 0 : 1);
 			out.pathStroked.resize(static_cast<size_t>(idx) + 1, shape.stroked ? 1 : 0);
-			out.pathColors.resize(static_cast<size_t>(idx) + 1, plate.color);
-			out.pathStrokeColors.resize(static_cast<size_t>(idx) + 1, plate.color);
+			out.pathColors.resize(static_cast<size_t>(idx) + 1, ecs::CColor::fromRgba(plate.color));
+			out.pathStrokeColors.resize(static_cast<size_t>(idx) + 1,
+										ecs::CColor::fromRgba(plate.color));
 			out.pathStrokeWidths.resize(static_cast<size_t>(idx) + 1,
 										shape.stroked ? std::max(0.5f, shape.strokeWidth) : 0.f);
 			out.pathFillRule.resize(static_cast<size_t>(idx) + 1, shape.evenOdd);
@@ -645,10 +646,10 @@ int buildPreviewScene(MEcs& ecs, std::vector<entt::entity>& outLayers, const Tra
 				continue;
 			}
 			bag.paths.push_back(translatePath(shape.path, originShift));
-			bag.pathColors.push_back(plate.color);
+			bag.pathColors.push_back(ecs::CColor::fromRgba(plate.color));
 			bag.pathFilled.push_back(shape.stroked ? 0u : 1u);
 			bag.pathStroked.push_back(shape.stroked ? 1u : 0u);
-			bag.pathStrokeColors.push_back(plate.color);
+			bag.pathStrokeColors.push_back(ecs::CColor::fromRgba(plate.color));
 			bag.pathStrokeWidths.push_back(shape.stroked ? std::max(0.35f, shape.strokeWidth)
 														 : 0.f);
 			bag.pathFillRule.push_back(shape.evenOdd ? 1u : 0u);
@@ -684,8 +685,8 @@ int runStack(const rigkit::pixel::Raster& src, const TraceSettings& settings, Tr
 	return n;
 }
 
-int run(const rigkit::pixel::Raster& src, const TraceSettings& settings, ecs::CPaths& out, float drawX,
-		float drawY, float drawW, float drawH, Progress* progress) {
+int run(const rigkit::pixel::Raster& src, const TraceSettings& settings, ecs::CPaths& out,
+		float drawX, float drawY, float drawW, float drawH, Progress* progress) {
 	TraceStack stack;
 	runStack(src, settings, stack, drawX, drawY, drawW, drawH, progress);
 	return flattenStack(stack, out);
